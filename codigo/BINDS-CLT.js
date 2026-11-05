@@ -12,7 +12,8 @@
     const RELER_MS = 2 * 60 * 1000;
     // A última lista boa: vale desde a abertura e segura os atalhos se o painel cair
     const CACHE_KEY = `gl_binds_${EQUIPE}`;
-    // O diálogo de apresentação é de cada consultor, guardado neste navegador
+    // O diálogo de apresentação é de cada consultor, guardado neste navegador: a tecla pede o id
+    // na primeira vez, e SHIFT + a tecla troca o id guardado.
     const APRESENTACAO_KEY = 'id_apresentacao_consultor';
     const DIALOGO_ID = /^[0-9a-f]{24}$/i;
 
@@ -73,6 +74,10 @@
             base = "'";
         }
 
+        // SHIFT não entra no nome (o painel não o conhece); com ele apertado o número vira
+        // símbolo ("&" no 7), e o code diz qual tecla física foi.
+        if (e.shiftKey && /^Digit\d$/.test(e.code)) base = e.code.slice(5);
+
         var prefixo = '';
         if (e.ctrlKey || e.metaKey) prefixo += 'CTRL+';
         if (e.altKey) prefixo += 'ALT+';
@@ -80,26 +85,45 @@
         return prefixo + base;
     }
 
-    function apresentacaoPessoal() {
-        // Tenta pegar o ID que está salvo no computador do funcionário
-        let idPessoal = lerLocal(APRESENTACAO_KEY);
+    // Pergunta o id da apresentação pessoal e guarda. `atual` já vem preenchido na caixa.
+    // Cancelar, ou colar algo que não é id de diálogo, não muda nada.
+    function pedirIdApresentacao(titulo, atual) {
+        const resposta = prompt(titulo + "\nCole aqui o ID do seu diálogo de Apresentação Pessoal " +
+                                "(24 letras e números, o data-dialog-id do botão):", atual || '');
+        if (resposta === null) return;
+        const id = resposta.trim().toLowerCase();
+        if (!DIALOGO_ID.test(id)) {
+            alert("Isso não é um id de diálogo do ChatGuru (24 letras e números). Nada foi alterado.");
+            return;
+        }
+        gravarLocal(APRESENTACAO_KEY, id);
+        alert("ID salvo! Aperte a tecla de novo para testar.");
+    }
 
-        // Se não tiver nenhum ID salvo ainda...
-        if (!idPessoal) {
-            // Abre a caixinha perguntando o ID
-            idPessoal = prompt("Configuração Inicial:\nCole aqui o seu ID de Diálogo de Apresentação Pessoal:");
+    function apresentacaoPessoal(trocar) {
+        const idPessoal = lerLocal(APRESENTACAO_KEY);
 
-            if (idPessoal) {
-                idPessoal = idPessoal.trim();
-                // Salva no navegador para nunca mais pedir
-                gravarLocal(APRESENTACAO_KEY, idPessoal);
-                alert("ID Salvo com sucesso! Aperte a tecla novamente para testar.");
-            }
+        // SHIFT + a tecla: trocar o id guardado (o diálogo mudou, ou foi colado errado)
+        if (trocar) {
+            pedirIdApresentacao("Trocar a apresentação pessoal.", idPessoal);
             return;
         }
 
-        // Se já tem o ID salvo, faz o clique normal
-        dispararClique('button[data-dialog-id="' + CSS.escape(idPessoal) + '"]');
+        // Primeira vez neste navegador
+        if (!idPessoal) {
+            pedirIdApresentacao("Configuração inicial.", '');
+            return;
+        }
+
+        if (dispararClique('button[data-dialog-id="' + CSS.escape(idPessoal) + '"]')) return;
+
+        // Os botões de diálogo estão na tela, mas o dela não: o diálogo foi trocado ou desativado
+        // no ChatGuru. Sem botão nenhum (fora de um atendimento) não é isso, e fica quieto.
+        if (document.querySelector('button[data-dialog-id]') &&
+            confirm("Não achei o botão da sua apresentação pessoal nesta conversa (id " + idPessoal + ").\n" +
+                    "Se o diálogo mudou, clique OK para informar o novo id.")) {
+            pedirIdApresentacao("Trocar a apresentação pessoal.", idPessoal);
+        }
     }
 
     document.addEventListener('keydown', function (e) {
@@ -108,7 +132,7 @@
         if (config.apresentacao && tecla === config.apresentacao) {
             e.preventDefault();
             e.stopPropagation();
-            if (!e.repeat) apresentacaoPessoal();
+            if (!e.repeat) apresentacaoPessoal(e.shiftKey);
             return;
         }
 
