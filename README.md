@@ -50,10 +50,27 @@ tiver a tecla — `fgts_operacional`, `clt_operacional`, `fgts`, `clt` — seja 
 carga. Tecla que só uma equipe tem segue funcionando, e um aviso vermelho pede ao TI para deixar
 um script só. Equipe nova: acrescente em `PRIORIDADE` e `NOMES`, nos quatro arquivos.
 
+## As regras vêm do servidor
+
+A tecla do menu das mensagens, os campos que o script preenche sozinho, o prefixo das chaves de
+dinheiro, a expressão do placeholder, os nomes das equipes e a ordem de prioridade entre elas
+**não estão mais escritos aqui para valer**: vêm do tampermonkey-api (`app/regras.py` de lá), no
+bloco `regras` das duas listas que os scripts já leem (`/mensagens-prontas` e `/binds-atalhos`).
+
+- O que continua escrito nos scripts é só a **reserva**: vale na primeira abertura de um navegador,
+  antes de a lista chegar, ou se o bloco vier faltando.
+- Cada regra é conferida sozinha: a que vier torta não entra, e as outras valem.
+- As regras ficam guardadas no navegador com a última lista boa: na abertura seguinte valem na hora
+  (a tecla do menu, por exemplo), mesmo sem rede.
+- Para mudar uma regra, mude lá. Mudar a reserva daqui só muda o que acontece sem o servidor.
+
+O que segue aqui é o COMO: achar o nome do lead na página, clicar no botão do diálogo, montar o
+nome da tecla a partir do evento do teclado.
+
 ## Testes
 
 Sem dependência, na raiz do repositório: `node --test "testes/*.test.js"` (o carregador do
-otimizador e os scripts de atalhos, numa página de mentira).
+otimizador, os scripts de atalhos e o das mensagens prontas, numa página de mentira).
 
 ## ⚠ Quem escreve aqui roda código no ChatGuru de todos
 

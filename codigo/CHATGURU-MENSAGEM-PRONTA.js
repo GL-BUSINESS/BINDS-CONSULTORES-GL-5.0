@@ -5,24 +5,56 @@
 (function () {
   'use strict';
 
-  // As mensagens NÃO moram aqui: são cadastradas no Cliente 360 (Tampermonkeys › Mensagens do F2 —
-  // a aba guarda o nome antigo; a tecla do menu é a TECLA_MENU abaixo) e lidas sem login a cada
-  // abertura do menu. Mudou lá, vale na próxima abertura — sem atualizar este script.
+  // As mensagens NÃO moram aqui: são cadastradas no Cliente 360 (Tampermonkeys › Mensagens prontas) e
+  // lidas sem login a cada abertura do menu. Mudou lá, vale na próxima abertura — sem atualizar este script.
   const LISTA_URL = 'https://gateway-s2.glcapital-ti.net/mensagens-prontas';
-  const TECLA_MENU = 'F3';
 
   // Última lista boa: o menu abre na hora com ela, e ela segura o menu se o servidor cair
   const CACHE_KEY = 'mp_lista';
   // O nome do consultor, digitado uma vez e lembrado neste navegador
   const CONSULTOR_KEY = 'mp_consultor';
 
-  // Placeholder: {chave}. A mesma expressão do cadastro (PLACEHOLDER em app/userscripts.py do chatguru-api)
-  const CHAVE = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
-  // Os que o script preenche sozinho; o consultor confere e pode corrigir. O resto ele digita.
-  const AUTOMATICOS = ['nome', 'primeiro_nome', 'consultor', 'vendedor', 'saudacao'];
-  // Toda chave que começa com "valor" ({valor}, {valor_parcela}…) é dinheiro: o consultor digita
-  // o número como quiser e sai "R$ 1.234,56". A mesma regra do cadastro (DINHEIRO lá).
-  const eDinheiro = k => k.startsWith('valor');
+  // AS REGRAS TAMBÉM NÃO MORAM AQUI: vêm do servidor, no bloco `regras` da própria lista (tampermonkey-api,
+  // app/regras.py) — a tecla do menu, os campos que este script preenche sozinho, o prefixo das chaves de
+  // dinheiro e a expressão do placeholder {chave}. Mudou lá, vale na próxima leitura da lista.
+  // O que está escrito abaixo é só a RESERVA: vale enquanto a lista não veio (primeira abertura neste
+  // navegador) ou se o bloco vier faltando ou torto. Cada regra é conferida sozinha: a que vier torta fica
+  // com a reserva, sem derrubar as outras.
+  const RESERVA = {
+    tecla_menu: 'F3',
+    automaticos: ['nome', 'primeiro_nome', 'consultor', 'vendedor', 'saudacao'],
+    prefixo_dinheiro: 'valor',
+    placeholder: '\\{([A-Za-z_][A-Za-z0-9_]*)\\}',
+  };
+  // TECLA_MENU: a tecla que abre o menu. AUTOMATICOS: os campos que o script preenche sozinho (o consultor
+  // confere e pode corrigir; o resto ele digita). PREFIXO_DINHEIRO: toda chave que começa com ele ({valor},
+  // {valor_parcela}…) é dinheiro — o consultor digita o número como quiser e sai "R$ 1.234,56".
+  // CHAVE: a expressão do placeholder.
+  let TECLA_MENU, AUTOMATICOS, PREFIXO_DINHEIRO, CHAVE;
+  const eDinheiro = k => k.startsWith(PREFIXO_DINHEIRO);
+
+  const NOME_DE_CAMPO = /^[a-z_][a-z0-9_]*$/;
+  // F1–F12, ou letra/número com pelo menos um modificador (tecla solta dispararia ao digitar). É o formato
+  // que o nomeDaTecla daqui produz: CTRL+, ALT+ e SHIFT+, nessa ordem.
+  const TECLA_DE_MENU = /^(CTRL\+)?(ALT\+)?(SHIFT\+)?(F([1-9]|1[0-2])|[A-Z0-9])$/;
+  const teclaDeMenuValida = t => typeof t === 'string' && TECLA_DE_MENU.test(t) && (/F\d+$/.test(t) || t.includes('+'));
+  // Tem de compilar, achar {abc} com o nome no 1º grupo e não casar com texto sem chave nenhuma.
+  function placeholderValido(padrao) {
+    try {
+      const achados = [...'Olá {abc}!'.matchAll(new RegExp(padrao, 'g'))];
+      return achados.length === 1 && achados[0][1] === 'abc' && !new RegExp(padrao).test('texto sem chave');
+    } catch (e) { return false; }
+  }
+  function aplicarRegras(r) {
+    r = (r && typeof r === 'object') ? r : {};
+    TECLA_MENU = teclaDeMenuValida(r.tecla_menu) ? r.tecla_menu : RESERVA.tecla_menu;
+    AUTOMATICOS = (Array.isArray(r.automaticos) && r.automaticos.every(k => typeof k === 'string' && NOME_DE_CAMPO.test(k)))
+      ? r.automaticos : RESERVA.automaticos;
+    PREFIXO_DINHEIRO = (typeof r.prefixo_dinheiro === 'string' && NOME_DE_CAMPO.test(r.prefixo_dinheiro))
+      ? r.prefixo_dinheiro : RESERVA.prefixo_dinheiro;
+    CHAVE = new RegExp((typeof r.placeholder === 'string' && placeholderValido(r.placeholder))
+      ? r.placeholder : RESERVA.placeholder, 'g');
+  }
 
   function lerLocal(chave) {
     try { return localStorage.getItem(chave); } catch (e) { return null; }
@@ -35,6 +67,8 @@
     try { return JSON.parse(lerLocal(CACHE_KEY)) || null; } catch (e) { return null; }
   })();
   let lista = (cache && Array.isArray(cache.mensagens)) ? cache.mensagens : [];
+  // As regras guardadas com a última lista boa valem desde já (a tecla do menu, antes de a lista chegar)
+  aplicarRegras(cache && cache.regras);
   let menu = null;      // o menu aberto (estado da tela), ou null
   let enviando = false;
   // Enter segurado depois do envio iria para a caixa de texto do ChatGuru e mandaria o rascunho
@@ -48,7 +82,8 @@
       const j = await r.json();
       if (!r.ok || !j.ok || !Array.isArray(j.mensagens)) throw new Error(`HTTP ${r.status}`);
       lista = j.mensagens;
-      cache = { em: Date.now(), mensagens: lista };
+      aplicarRegras(j.regras);
+      cache = { em: Date.now(), mensagens: lista, regras: j.regras || null };
       gravarLocal(CACHE_KEY, JSON.stringify(cache));
       return true;
     } catch (e) {
@@ -355,7 +390,8 @@
     menu.editados = new Set();
     menu.entradas = {};
     menu.dicas = {};
-    for (const k of menu.chaves) menu.valores[k] = auto[k] || '';
+    // Só entra sozinho o que o servidor diz que é automático; nome que este script não sabe preencher fica vazio
+    for (const k of menu.chaves) menu.valores[k] = AUTOMATICOS.includes(k) ? (auto[k] || '') : '';
 
     menu.caixa.replaceChildren();
     const topo = el('div', 'topo');

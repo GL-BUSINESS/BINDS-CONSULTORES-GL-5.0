@@ -31,12 +31,31 @@
     // DOIS SCRIPTS DE ATALHOS NO MESMO PC ouvem as mesmas teclas, e uma tecla só mandaria dois
     // diálogos ao lead (F4 e F6–F9 existem em mais de uma equipe; a apresentação, em duas). Os
     // scripts se anotam em window.__glBinds, e cada tecla dispara em UM só: o da primeira equipe
-    // da PRIORIDADE que tem aquela tecla. A regra é a mesma em todo F5, seja qual for a ordem em
+    // da prioridade que tem aquela tecla. A regra é a mesma em todo F5, seja qual for a ordem em
     // que os scripts carregam. Tecla que só uma equipe tem continua funcionando como sempre.
-    // O operacional vem antes: é ele que se instala por cima num PC que já tinha o da equipe.
-    const PRIORIDADE = ['fgts_operacional', 'clt_operacional', 'fgts', 'clt'];
-    const NOMES = { fgts: 'FGTS', fgts_operacional: 'FGTS Operacional', clt: 'CLT', clt_operacional: 'CLT Operacional' };
+    //
+    // A PRIORIDADE e os NOMES das equipes vêm do servidor, no bloco `regras` da lista
+    // (tampermonkey-api, app/regras.py). O que está escrito aqui é a RESERVA, para quando a lista
+    // ainda não veio ou veio sem o bloco. Os dois moram em window.__glBinds, e não em cada script:
+    // assim todos os scripts da página enxergam a MESMA ordem no mesmo instante.
+    const REGRAS_KEY = 'gl_binds_regras';
+    const NOME_DE_EQUIPE = /^[a-z_][a-z0-9_]*$/;
     const rodando = (window.__glBinds = window.__glBinds || { tem: {} });
+    rodando.prioridade = rodando.prioridade || ['fgts_operacional', 'clt_operacional', 'fgts', 'clt'];
+    rodando.nomes = rodando.nomes || { fgts: 'FGTS', fgts_operacional: 'FGTS Operacional', clt: 'CLT', clt_operacional: 'CLT Operacional' };
+    // Cada regra é conferida sozinha: a que vier torta não entra, e fica a que estava.
+    function aplicarRegras(r) {
+        if (!r || typeof r !== 'object') return;
+        if (Array.isArray(r.prioridade) && r.prioridade.length &&
+            r.prioridade.every(e => typeof e === 'string' && NOME_DE_EQUIPE.test(e))) {
+            rodando.prioridade = r.prioridade;
+        }
+        if (r.nomes && typeof r.nomes === 'object' && !Array.isArray(r.nomes) && Object.keys(r.nomes).length &&
+            Object.keys(r.nomes).every(e => NOME_DE_EQUIPE.test(e) && typeof r.nomes[e] === 'string' && r.nomes[e])) {
+            rodando.nomes = r.nomes;
+        }
+    }
+    aplicarRegras((() => { try { return JSON.parse(lerLocal(REGRAS_KEY)); } catch (e) { return null; } })());
     // A mesma equipe duas vezes (o mesmo script instalado em dobro): a segunda cópia não liga
     if (rodando.tem[EQUIPE]) {
         console.warn(`[binds ${EQUIPE}] já há uma cópia destes atalhos rodando nesta página; esta não liga`);
@@ -44,10 +63,11 @@
     }
     rodando.tem[EQUIPE] = tecla => config.apresentacao === tecla || config.atalhos.some(a => a.tecla === tecla);
 
-    // As equipes rodando nesta página, na ordem em que valem (as de fora da PRIORIDADE, no fim)
+    // As equipes rodando nesta página, na ordem em que valem (as de fora da prioridade, no fim)
     function equipesRodando() {
         const todas = Object.keys(rodando.tem);
-        return [...PRIORIDADE.filter(e => todas.includes(e)), ...todas.filter(e => !PRIORIDADE.includes(e)).sort()];
+        const ordem = rodando.prioridade;
+        return [...ordem.filter(e => todas.includes(e)), ...todas.filter(e => !ordem.includes(e)).sort()];
     }
     const equipeDaTecla = tecla => equipesRodando().find(e => rodando.tem[e](tecla));
 
@@ -55,7 +75,7 @@
     function avisarDoisScripts() {
         const equipes = equipesRodando();
         if (equipes.length < 2 || !document.body) return;
-        const nome = e => NOMES[e] || e;
+        const nome = e => rodando.nomes[e] || e;
         const anterior = document.getElementById('gl-binds-dois-scripts');
         if (anterior) anterior.remove();
         const aviso = document.createElement('div');
@@ -83,6 +103,12 @@
             if (!minha || !Array.isArray(minha.atalhos)) throw new Error(`HTTP ${r.status}`);
             config = minha;
             gravarLocal(CACHE_KEY, JSON.stringify(config));
+            if (j.regras) {
+                aplicarRegras(j.regras);
+                gravarLocal(REGRAS_KEY, JSON.stringify(j.regras));
+                // O aviso que estiver na tela foi escrito com a ordem e os nomes de antes: refaz
+                if (document.getElementById('gl-binds-dois-scripts')) avisarDoisScripts();
+            }
         } catch (e) {
             console.warn(`[binds ${EQUIPE}] não li os atalhos do servidor`, e);
         } finally {

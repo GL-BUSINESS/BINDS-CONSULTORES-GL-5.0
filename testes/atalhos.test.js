@@ -39,13 +39,17 @@ test('os diálogos de mentira são todos diferentes (senão o teste não disting
   assert.strictEqual(new Set(ids).size, ids.length);
 });
 
-// equipes: a ordem em que os scripts carregam nesta página
-function abrir(equipes) {
+// equipes: a ordem em que os scripts carregam nesta página.
+// regras: o bloco `regras` que o servidor manda junto da lista (undefined = servidor que ainda não manda).
+// local: o localStorage de uma abertura anterior. semRede: a lista não chega.
+function abrir(equipes, { regras, local, semRede = false } = {}) {
   const cliques = [];
   const ouvintes = [];
   const naTela = [];
-  const local = new Map([['id_apresentacao_consultor', APRESENTACAO]]);
-  for (const e of Object.keys(LISTAS)) local.set(`gl_binds_${e}`, JSON.stringify(LISTAS[e]));
+  if (!local) {
+    local = new Map([['id_apresentacao_consultor', APRESENTACAO]]);
+    for (const e of Object.keys(LISTAS)) local.set(`gl_binds_${e}`, JSON.stringify(LISTAS[e]));
+  }
   const pagina = {
     console: { log() {}, warn() {}, error() {}, info() {} },
     AbortController,
@@ -57,7 +61,10 @@ function abrir(equipes) {
       getItem: (k) => (local.has(k) ? local.get(k) : null),
       setItem: (k, v) => { local.set(k, String(v)); },
     },
-    fetch: async () => ({ status: 200, json: async () => ({ ok: true, equipes: LISTAS }) }),
+    fetch: async () => {
+      if (semRede) throw new TypeError('rede fora');
+      return { status: 200, json: async () => ({ ok: true, equipes: LISTAS, ...(regras === undefined ? {} : { regras }) }) };
+    },
     prompt: () => { throw new Error('não era para perguntar nada'); },
     alert: () => { throw new Error('não era para avisar nada'); },
     confirm: () => { throw new Error('não era para confirmar nada'); },
@@ -89,7 +96,9 @@ function abrir(equipes) {
     return { cliques: cliques.slice(antes), prevenido: evento.prevenido };
   }
   const avisos = () => naTela.filter((el) => el.id === 'gl-binds-dois-scripts').map((el) => el.textContent);
-  return { apertar, avisos, ouvintes };
+  // Espera a leitura da lista (a que os scripts fazem ao carregar) terminar
+  const depois = async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+  return { apertar, avisos, ouvintes, depois, local };
 }
 
 test('os quatro scripts de atalhos só diferem na linha do nome e na da equipe', () => {
@@ -176,4 +185,81 @@ test('mensagem pronta: os textos que o consultor lê não falam mais em painel',
   const textosDeTela = codigo.split('\n').filter((l) => !l.trim().startsWith('//') && /['`].*painel/i.test(l));
   assert.deepStrictEqual(textosDeTela, []);
   assert.match(codigo, /Nenhuma mensagem cadastrada no Cliente 360/);
+});
+
+
+// ── as regras vêm do servidor (fase 2 do tampermonkey-api) ─────────────────────────────────────────
+
+const INVERTIDA = { nomes: { fgts: 'Consultores FGTS', fgts_operacional: 'Operacional FGTS', clt: 'CLT', clt_operacional: 'CLT Operacional' },
+  prioridade: ['fgts', 'clt', 'fgts_operacional', 'clt_operacional'] };
+
+test('servidor que ainda não manda as regras: vale a reserva escrita no script', async () => {
+  const p = abrir(['fgts', 'fgts_operacional']);
+  await p.depois();
+  assert.deepStrictEqual(p.apertar('F4').cliques, [id(0x2f4)]);
+  assert.ok(!p.local.has('gl_binds_regras'));
+});
+
+test('a prioridade vem do servidor: muda quem dispara a tecla repetida, nas duas ordens de carga', async () => {
+  for (const ordem of [['fgts', 'fgts_operacional'], ['fgts_operacional', 'fgts']]) {
+    const p = abrir(ordem, { regras: INVERTIDA });
+    assert.deepStrictEqual(p.apertar('F4').cliques, [id(0x2f4)], 'antes de a lista chegar, a reserva');
+    await p.depois();
+    assert.deepStrictEqual(p.apertar('F4').cliques, [id(0x1f4)], `depois, a do servidor (ordem ${ordem})`);
+    assert.deepStrictEqual(p.apertar('F6').cliques, [id(0x2f6)], 'tecla que só um tem continua funcionando');
+    assert.deepStrictEqual(p.apertar('F2').cliques, [APRESENTACAO], 'a apresentação continua saindo uma vez');
+  }
+});
+
+test('os nomes e a ordem do aviso acompanham o servidor', async () => {
+  const p = abrir(['fgts', 'fgts_operacional'], { regras: INVERTIDA });
+  assert.match(p.avisos()[0], /FGTS Operacional e FGTS/);
+  await p.depois();
+  assert.strictEqual(p.avisos().length, 1, 'um aviso só na tela');
+  assert.match(p.avisos()[0], /Consultores FGTS e Operacional FGTS/);
+  assert.match(p.avisos()[0], /dispara só o de Consultores FGTS/);
+});
+
+test('as regras ficam guardadas: na abertura seguinte valem antes de a lista chegar, e sem rede', async () => {
+  const a = abrir(['fgts', 'fgts_operacional'], { regras: INVERTIDA });
+  await a.depois();
+  assert.deepStrictEqual(JSON.parse(a.local.get('gl_binds_regras')), INVERTIDA);
+  const b = abrir(['fgts_operacional', 'fgts'], { local: a.local, semRede: true });
+  assert.deepStrictEqual(b.apertar('F4').cliques, [id(0x1f4)]);
+  await b.depois();
+  assert.deepStrictEqual(b.apertar('F4').cliques, [id(0x1f4)]);
+  assert.match(b.avisos()[0], /Consultores FGTS/);
+});
+
+test('regra torta do servidor não entra: fica a que estava, e as outras valem', async () => {
+  const tortas = [
+    { prioridade: 'fgts', nomes: INVERTIDA.nomes },
+    { prioridade: [], nomes: INVERTIDA.nomes },
+    { prioridade: ['fgts', 7], nomes: INVERTIDA.nomes },
+    { prioridade: ['FGTS; drop'], nomes: INVERTIDA.nomes },
+  ];
+  for (const regras of tortas) {
+    const p = abrir(['fgts', 'fgts_operacional'], { regras });
+    await p.depois();
+    assert.deepStrictEqual(p.apertar('F4').cliques, [id(0x2f4)], JSON.stringify(regras.prioridade));
+    assert.match(p.avisos()[0], /Operacional FGTS e Consultores FGTS/, 'os nomes, que vieram certos, entraram');
+  }
+  for (const nomes of [null, 'x', [], {}, { fgts: 5 }, { 'FGTS X': 'a' }]) {
+    const p = abrir(['fgts', 'fgts_operacional'], { regras: { prioridade: INVERTIDA.prioridade, nomes } });
+    await p.depois();
+    assert.deepStrictEqual(p.apertar('F4').cliques, [id(0x1f4)], 'a prioridade, que veio certa, entrou');
+    assert.match(p.avisos()[0], /FGTS e FGTS Operacional/, `nomes tortos (${JSON.stringify(nomes)}): fica a reserva`);
+  }
+  for (const regras of [null, 'x', 5, []]) {
+    const p = abrir(['fgts', 'fgts_operacional'], { regras });
+    await p.depois();
+    assert.deepStrictEqual(p.apertar('F4').cliques, [id(0x2f4)], JSON.stringify(regras));
+  }
+});
+
+test('equipe que o servidor não lista na prioridade fica no fim, sem sumir', async () => {
+  const p = abrir(['clt', 'fgts'], { regras: { prioridade: ['fgts'], nomes: INVERTIDA.nomes } });
+  await p.depois();
+  assert.deepStrictEqual(p.apertar('F4').cliques, [id(0x1f4)]);
+  assert.deepStrictEqual(p.apertar('F1').cliques, [id(0x1f1)]);
 });
