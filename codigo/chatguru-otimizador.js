@@ -1,5 +1,6 @@
 // chatguru-otimizador — o código de verdade do userscript chatguru-otimizador.user.js, que agora é só o carregador.
-// Editou aqui e subiu na main: vale no próximo F5 de todo mundo, sem mexer no @version.
+// Editou aqui e subiu na main: vale no SEGUNDO F5 de cada PC, sem mexer no @version — o carregador roda
+// a cópia guardada antes da página e baixa esta versão para a abertura seguinte (ver o README).
 // Roda no escopo da página do ChatGuru.
 
 (function () {

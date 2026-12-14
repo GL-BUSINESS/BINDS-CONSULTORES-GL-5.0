@@ -10,7 +10,8 @@ repositório voltou a ser só do ChatGuru.
 
 ## Como funciona desde 25/09/2026
 
-Cada `*.user.js` daqui é só um **carregador**, instalado uma vez em cada PC e que não muda mais.
+Cada `*.user.js` daqui é só um **carregador**, instalado uma vez em cada PC e que não muda mais
+(quando muda, sobe o `@version` e o Tampermonkey atualiza sozinho).
 Toda vez que o ChatGuru abre, ele baixa o código de verdade em `codigo/<NOME>.js` e roda.
 
 - Mudou `codigo/<NOME>.js` na `main`: vale no próximo F5 de todo mundo (o GitHub guarda cópia
@@ -18,6 +19,28 @@ Toda vez que o ChatGuru abre, ele baixa o código de verdade em `codigo/<NOME>.j
 - GitHub fora do ar, ou código novo com erro de sintaxe: roda a última versão que funcionou,
   guardada no navegador.
 - PC que nunca rodou e não consegue baixar: mostra um aviso vermelho no canto da tela.
+
+### A exceção: o otimizador roda da cópia guardada
+
+O otimizador só entrega o principal (modo produção do Vue, bloqueio dos rastreadores que vêm no
+HTML) se rodar **antes** do ChatGuru. Baixar do GitHub e só então rodar é tarde demais — foi assim que
+ele rodou de 23/09/2026 até a versão 2.2 do carregador, com `__cgTurbo.stats.prodMode` em `skipped-late`. Por isso o
+`chatguru-otimizador.user.js` (2.2, `@run-at document-start`) é diferente dos outros carregadores:
+
+- roda **na hora** a cópia guardada no navegador, sem rede, e baixa a versão da `main` em segundo
+  plano para a **próxima** abertura;
+- então mudança em `codigo/chatguru-otimizador.js` vale no **segundo** F5 de cada PC (o primeiro
+  baixa, o segundo roda), e não no primeiro;
+- versão com erro de sintaxe não é guardada; versão que der erro ao rodar é descartada e marcada
+  (`gl_codigo_chatguru-otimizador_ruim` no localStorage) e não volta até o código da `main` mudar;
+- PC que nunca rodou baixa e roda tarde na primeira abertura, e cedo da segunda em diante.
+
+Para conferir num PC, no console do ChatGuru: `__cgTurbo.stats.prodMode` tem de mostrar `on`.
+
+Não copie este carregador para os outros scripts sem precisar: neles vale mais a mudança chegar no
+primeiro F5.
+
+Testes do carregador do otimizador, sem dependência: `node --test "testes/*.test.js"`.
 
 ## ⚠ Quem escreve aqui roda código no ChatGuru de todos
 
