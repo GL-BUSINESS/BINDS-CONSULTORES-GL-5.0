@@ -5,22 +5,23 @@
 (function () {
   'use strict';
 
-  // As mensagens NÃO moram aqui: são cadastradas no painel-dev (Tampermonkeys › Mensagens do F2)
-  // e lidas sem login a cada F2. Mudou lá, vale no próximo F2 — sem atualizar este script.
+  // As mensagens NÃO moram aqui: são cadastradas no Cliente 360 (Tampermonkeys › Mensagens do F2 —
+  // a aba guarda o nome antigo; a tecla do menu é a TECLA_MENU abaixo) e lidas sem login a cada
+  // abertura do menu. Mudou lá, vale na próxima abertura — sem atualizar este script.
   const LISTA_URL = 'https://gateway-s2.glcapital-ti.net/mensagens-prontas';
   const TECLA_MENU = 'F3';
 
-  // Última lista boa: o F2 abre na hora com ela, e ela segura o menu se o painel cair
+  // Última lista boa: o menu abre na hora com ela, e ela segura o menu se o servidor cair
   const CACHE_KEY = 'mp_lista';
   // O nome do consultor, digitado uma vez e lembrado neste navegador
   const CONSULTOR_KEY = 'mp_consultor';
 
-  // Placeholder: {chave}. A mesma expressão do painel (PLACEHOLDER em app/mensagens_prontas.py)
+  // Placeholder: {chave}. A mesma expressão do cadastro (PLACEHOLDER em app/userscripts.py do chatguru-api)
   const CHAVE = /\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
   // Os que o script preenche sozinho; o consultor confere e pode corrigir. O resto ele digita.
   const AUTOMATICOS = ['nome', 'primeiro_nome', 'consultor', 'vendedor', 'saudacao'];
   // Toda chave que começa com "valor" ({valor}, {valor_parcela}…) é dinheiro: o consultor digita
-  // o número como quiser e sai "R$ 1.234,56". A mesma regra do painel (DINHEIRO lá).
+  // o número como quiser e sai "R$ 1.234,56". A mesma regra do cadastro (DINHEIRO lá).
   const eDinheiro = k => k.startsWith('valor');
 
   function lerLocal(chave) {
@@ -51,7 +52,7 @@
       gravarLocal(CACHE_KEY, JSON.stringify(cache));
       return true;
     } catch (e) {
-      console.warn('[mp] não li a lista do painel', e);
+      console.warn('[mp] não li a lista do servidor', e);
       return false;
     } finally {
       clearTimeout(prazo);
@@ -102,7 +103,7 @@
 
   // O nome ATUAL do lead no ChatGuru: o objeto do chat na lista do app Vue do site
   // (window.testeVueJS.cards — o mesmo que o otimizador usa), que o site mantém em dia pelo
-  // websocket; renomeou o chat, o próximo F2 já vem com o nome novo.
+  // websocket; renomeou o chat, a próxima abertura do menu já vem com o nome novo.
   function nomeNoApp(chatId) {
     try {
       const cards = window.testeVueJS && window.testeVueJS.cards;
@@ -274,7 +275,7 @@
     if (direta) mostrarFormulario(direta); else mostrarLista();
     buscarLista().then((ok) => {
       if (!menu) return;
-      menu.origem = ok ? 'painel' : 'falhou';
+      menu.origem = ok ? 'servidor' : 'falhou';
       if (menu.passo === 'lista') desenharItens();
     });
   }
@@ -315,15 +316,15 @@
     const avisos = [];
     if (!menu.chatId) avisos.push('Nenhum chat aberto — dá para ver as mensagens, mas enviar exige um chat aberto.');
     if (menu.origem === 'falhou') {
-      avisos.push(cache ? `O painel não respondeu — lista guardada em ${new Date(cache.em).toLocaleString('pt-BR')}.`
-                        : 'Não consegui ler a lista do painel.');
+      avisos.push(cache ? `O servidor não respondeu — lista guardada em ${new Date(cache.em).toLocaleString('pt-BR')}.`
+                        : 'Não consegui ler a lista de mensagens.');
     }
     menu.aviso.textContent = avisos.join(' ');
 
     menu.listaEl.replaceChildren();
     if (!menu.visiveis.length) {
       const vazio = !lista.length
-        ? (menu.origem === 'guardada' ? 'Carregando…' : 'Nenhuma mensagem cadastrada no painel (Tampermonkeys › Mensagens do F2).')
+        ? (menu.origem === 'guardada' ? 'Carregando…' : 'Nenhuma mensagem cadastrada no Cliente 360 (Tampermonkeys › Mensagens do F2).')
         : 'Nada com esse filtro.';
       menu.listaEl.appendChild(el('div', 'vazio', vazio));
       return;
@@ -598,7 +599,7 @@
     const nome = nomeDaTecla(e);
     if (nome === TECLA_MENU) {
       parar(e);
-      if (!e.repeat) fecharMenu();   // F2 segurado não fecha o menu que acabou de abrir
+      if (!e.repeat) fecharMenu();   // tecla do menu segurada não fecha o menu que acabou de abrir
       return;
     }
     if (e.key === 'Escape') {
@@ -635,7 +636,7 @@
   }
 
   // Na captura da WINDOW: roda antes dos BINDS, que ouvem na captura do document —
-  // é o que tira o F2 deles (fluxo fgts, apresentação) enquanto este script estiver instalado.
+  // é o que tira deles a tecla do menu enquanto este script estiver instalado.
   window.addEventListener('keydown', (e) => {
     if (menu) return teclaNoMenu(e);
     if (e.key === 'Enter' && Date.now() < engolirEnterAte) return parar(e);

@@ -40,7 +40,20 @@ Para conferir num PC, no console do ChatGuru: `__cgTurbo.stats.prodMode` tem de 
 Não copie este carregador para os outros scripts sem precisar: neles vale mais a mudança chegar no
 primeiro F5.
 
-Testes do carregador do otimizador, sem dependência: `node --test "testes/*.test.js"`.
+### Dois scripts de atalhos no mesmo PC
+
+Os quatro `codigo/BINDS-*.js` são o MESMO código: só muda a linha `EQUIPE` (há teste que confere —
+mudou um, mude os quatro iguais). Instalados juntos num PC, ouviam as mesmas teclas, e uma tecla
+só clicava em dois diálogos (F4 e F6–F9 existem em mais de uma equipe). Agora cada tecla dispara
+em um só: os scripts se anotam em `window.__glBinds`, e vale o da primeira equipe desta ordem que
+tiver a tecla — `fgts_operacional`, `clt_operacional`, `fgts`, `clt` — seja qual for a ordem de
+carga. Tecla que só uma equipe tem segue funcionando, e um aviso vermelho pede ao TI para deixar
+um script só. Equipe nova: acrescente em `PRIORIDADE` e `NOMES`, nos quatro arquivos.
+
+## Testes
+
+Sem dependência, na raiz do repositório: `node --test "testes/*.test.js"` (o carregador do
+otimizador e os scripts de atalhos, numa página de mentira).
 
 ## ⚠ Quem escreve aqui roda código no ChatGuru de todos
 

@@ -5,12 +5,12 @@
 (function () {
     'use strict';
 
-    // Os atalhos desta equipe NÃO moram aqui: são cadastrados no painel-dev (Tampermonkeys ›
-    // Atalhos dos BINDS) e lidos sem login ao abrir o ChatGuru e a cada 2 minutos.
+    // Os atalhos desta equipe NÃO moram aqui: são cadastrados no Cliente 360 (Tampermonkeys ›
+    // Atalhos de Diálogos) e lidos sem login ao abrir o ChatGuru e a cada 2 minutos.
     const EQUIPE = 'clt_operacional';
     const LISTA_URL = 'https://gateway-s2.glcapital-ti.net/binds-atalhos';
     const RELER_MS = 2 * 60 * 1000;
-    // A última lista boa: vale desde a abertura e segura os atalhos se o painel cair
+    // A última lista boa: vale desde a abertura e segura os atalhos se o servidor cair
     const CACHE_KEY = `gl_binds_${EQUIPE}`;
     // O diálogo de apresentação é de cada consultor, guardado neste navegador: a tecla pede o id
     // na primeira vez, e SHIFT + a tecla troca o id guardado.
@@ -28,6 +28,51 @@
         try { return JSON.parse(lerLocal(CACHE_KEY)) || null; } catch (e) { return null; }
     })() || { apresentacao: null, atalhos: [] };
 
+    // DOIS SCRIPTS DE ATALHOS NO MESMO PC ouvem as mesmas teclas, e uma tecla só mandaria dois
+    // diálogos ao lead (F4 e F6–F9 existem em mais de uma equipe; a apresentação, em duas). Os
+    // scripts se anotam em window.__glBinds, e cada tecla dispara em UM só: o da primeira equipe
+    // da PRIORIDADE que tem aquela tecla. A regra é a mesma em todo F5, seja qual for a ordem em
+    // que os scripts carregam. Tecla que só uma equipe tem continua funcionando como sempre.
+    // O operacional vem antes: é ele que se instala por cima num PC que já tinha o da equipe.
+    const PRIORIDADE = ['fgts_operacional', 'clt_operacional', 'fgts', 'clt'];
+    const NOMES = { fgts: 'FGTS', fgts_operacional: 'FGTS Operacional', clt: 'CLT', clt_operacional: 'CLT Operacional' };
+    const rodando = (window.__glBinds = window.__glBinds || { tem: {} });
+    // A mesma equipe duas vezes (o mesmo script instalado em dobro): a segunda cópia não liga
+    if (rodando.tem[EQUIPE]) {
+        console.warn(`[binds ${EQUIPE}] já há uma cópia destes atalhos rodando nesta página; esta não liga`);
+        return;
+    }
+    rodando.tem[EQUIPE] = tecla => config.apresentacao === tecla || config.atalhos.some(a => a.tecla === tecla);
+
+    // As equipes rodando nesta página, na ordem em que valem (as de fora da PRIORIDADE, no fim)
+    function equipesRodando() {
+        const todas = Object.keys(rodando.tem);
+        return [...PRIORIDADE.filter(e => todas.includes(e)), ...todas.filter(e => !PRIORIDADE.includes(e)).sort()];
+    }
+    const equipeDaTecla = tecla => equipesRodando().find(e => rodando.tem[e](tecla));
+
+    // Avisa uma vez por script que chega: o PC precisa ficar com um só
+    function avisarDoisScripts() {
+        const equipes = equipesRodando();
+        if (equipes.length < 2 || !document.body) return;
+        const nome = e => NOMES[e] || e;
+        const anterior = document.getElementById('gl-binds-dois-scripts');
+        if (anterior) anterior.remove();
+        const aviso = document.createElement('div');
+        aviso.id = 'gl-binds-dois-scripts';
+        aviso.textContent = `Este PC tem mais de um script de atalhos (${equipes.map(nome).join(' e ')}). ` +
+            `Tecla repetida entre eles dispara só o de ${nome(equipes[0])}. ` +
+            'Avise o TI para deixar só um no Tampermonkey.';
+        Object.assign(aviso.style, {
+            position: 'fixed', left: '16px', bottom: '16px', zIndex: 2147483000, maxWidth: '380px',
+            padding: '8px 12px', background: '#b91c1c', color: '#fff', font: '13px sans-serif',
+            borderRadius: '6px', boxShadow: '0 4px 12px rgba(0,0,0,.25)',
+        });
+        document.body.appendChild(aviso);
+        setTimeout(() => aviso.remove(), 20000);
+    }
+    avisarDoisScripts();
+
     async function buscar() {
         const ctl = new AbortController();
         const prazo = setTimeout(() => ctl.abort(), 5000);
@@ -39,7 +84,7 @@
             config = minha;
             gravarLocal(CACHE_KEY, JSON.stringify(config));
         } catch (e) {
-            console.warn(`[binds ${EQUIPE}] não li os atalhos do painel`, e);
+            console.warn(`[binds ${EQUIPE}] não li os atalhos do servidor`, e);
         } finally {
             clearTimeout(prazo);
         }
@@ -61,7 +106,7 @@
         return false;
     }
 
-    // Monta o nome da tecla no mesmo formato do painel.
+    // Monta o nome da tecla no mesmo formato do cadastro.
     // Ex.: "F7", "CTRL+'", "ALT+G"
     function nomeDaTecla(e) {
         var base = e.key.toUpperCase();
@@ -74,7 +119,7 @@
             base = "'";
         }
 
-        // SHIFT não entra no nome (o painel não o conhece); com ele apertado o número vira
+        // SHIFT não entra no nome (o cadastro não o conhece); com ele apertado o número vira
         // símbolo ("&" no 7), e o code diz qual tecla física foi.
         if (e.shiftKey && /^Digit\d$/.test(e.code)) base = e.code.slice(5);
 
@@ -128,6 +173,9 @@
 
     document.addEventListener('keydown', function (e) {
         const tecla = nomeDaTecla(e);
+
+        // Outro script de atalhos nesta página também tem esta tecla, e é o dele que vale
+        if (equipeDaTecla(tecla) !== EQUIPE) return;
 
         if (config.apresentacao && tecla === config.apresentacao) {
             e.preventDefault();
