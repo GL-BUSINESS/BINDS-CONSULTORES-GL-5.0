@@ -20,7 +20,7 @@
   try { if (window.top !== window) return; } catch (e) { return; }
 
   const NOME = 'otimizador';
-  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/otimizador.js?via=ponte';
+  const URL = 'https://tampermonkey.glcapital-ti.net/tampermonkey/publico/codigo/otimizador.js?via=ponte';
   // A cópia que roda na abertura
   const GUARDADO = `gl_tm_${NOME}`;
   // A assinatura da versão que deu erro ao rodar: essa não roda nem é guardada de novo

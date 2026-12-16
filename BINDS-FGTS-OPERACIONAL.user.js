@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         ATALHOS PADRONIZADOS - FGTS OPERACIONAL
-// @version      1.1
+// @version      1.2
 // @match        https://s12.chatguru.app/*
 // @grant        none
 // @description  Carregador: busca o código deste script no servidor da GL a cada abertura da página
-// @updateURL    https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/atalhos-fgts-operacional.user.js
-// @downloadURL  https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/atalhos-fgts-operacional.user.js
+// @updateURL    https://tampermonkey.glcapital-ti.net/tampermonkey/publico/instalar/atalhos-fgts-operacional.user.js
+// @downloadURL  https://tampermonkey.glcapital-ti.net/tampermonkey/publico/instalar/atalhos-fgts-operacional.user.js
 // ==/UserScript==
 
 // gl:carregador atalhos-fgts-operacional
@@ -17,7 +17,7 @@
   'use strict';
 
   const NOME = 'atalhos-fgts-operacional';
-  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/atalhos-fgts-operacional.js?via=carregador';
+  const URL = 'https://tampermonkey.glcapital-ti.net/tampermonkey/publico/codigo/atalhos-fgts-operacional.js?via=carregador';
   // A última versão que rodou bem neste navegador: vale se o servidor não responder
   const GUARDADO = `gl_tm_${NOME}`;
   // Onde o carregador antigo guardava a dele, na forma {codigo}

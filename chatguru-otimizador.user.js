@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         ChatGuru - Ligar Otimizador
 // @namespace    ChatGuru - Ligar Otimizador
-// @version      2.3
+// @version      2.4
 // @match        https://s12.chatguru.app/*
 // @grant        none
 // @run-at       document-start
 // @description  Carregador: busca o código deste script no servidor da GL a cada abertura da página
-// @updateURL    https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/otimizador.user.js
-// @downloadURL  https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/otimizador.user.js
+// @updateURL    https://tampermonkey.glcapital-ti.net/tampermonkey/publico/instalar/otimizador.user.js
+// @downloadURL  https://tampermonkey.glcapital-ti.net/tampermonkey/publico/instalar/otimizador.user.js
 // ==/UserScript==
 
 // gl:carregador otimizador (cedo)
@@ -32,7 +32,7 @@
   try { if (window.top !== window) return; } catch (e) { return; }
 
   const NOME = 'otimizador';
-  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/otimizador.js?via=carregador';
+  const URL = 'https://tampermonkey.glcapital-ti.net/tampermonkey/publico/codigo/otimizador.js?via=carregador';
   // A cópia que roda na abertura
   const GUARDADO = `gl_tm_${NOME}`;
   // A assinatura da versão que deu erro ao rodar: essa não roda nem é guardada de novo

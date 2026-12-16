@@ -7,7 +7,7 @@
   'use strict';
 
   const NOME = 'atalhos-clt-operacional';
-  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/atalhos-clt-operacional.js?via=ponte';
+  const URL = 'https://tampermonkey.glcapital-ti.net/tampermonkey/publico/codigo/atalhos-clt-operacional.js?via=ponte';
   // A última versão que rodou bem neste navegador: vale se o servidor não responder
   const GUARDADO = `gl_tm_${NOME}`;
   // Onde o carregador antigo guardava a dele, na forma {codigo}

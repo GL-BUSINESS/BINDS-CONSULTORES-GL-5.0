@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         ChatGuru - Ligar bot em massa (loop 200 + F5 + filtro por nome)
 // @namespace    chatguru-toggle
-// @version      2.2
+// @version      2.3
 // @match        https://s12.chatguru.app/*
 // @grant        none
 // @run-at       document-idle
 // @description  Carregador: busca o código deste script no servidor da GL a cada abertura da página
-// @updateURL    https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/ligar-bot.user.js
-// @downloadURL  https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/ligar-bot.user.js
+// @updateURL    https://tampermonkey.glcapital-ti.net/tampermonkey/publico/instalar/ligar-bot.user.js
+// @downloadURL  https://tampermonkey.glcapital-ti.net/tampermonkey/publico/instalar/ligar-bot.user.js
 // ==/UserScript==
 
 // gl:carregador ligar-bot
@@ -19,7 +19,7 @@
   'use strict';
 
   const NOME = 'ligar-bot';
-  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/ligar-bot.js?via=carregador';
+  const URL = 'https://tampermonkey.glcapital-ti.net/tampermonkey/publico/codigo/ligar-bot.js?via=carregador';
   // A última versão que rodou bem neste navegador: vale se o servidor não responder
   const GUARDADO = `gl_tm_${NOME}`;
   // Onde o carregador antigo guardava a dele, na forma {codigo}

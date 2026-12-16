@@ -1,13 +1,13 @@
 // ==UserScript==
 // @name         ChatGuru TRAFEGO
 // @namespace    credfacil
-// @version      1.4
+// @version      1.5
 // @match        https://s12.chatguru.app/*
 // @grant        none
 // @run-at       document-idle
 // @description  Carregador: busca o código deste script no servidor da GL a cada abertura da página
-// @updateURL    https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/trafego.user.js
-// @downloadURL  https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/trafego.user.js
+// @updateURL    https://tampermonkey.glcapital-ti.net/tampermonkey/publico/instalar/trafego.user.js
+// @downloadURL  https://tampermonkey.glcapital-ti.net/tampermonkey/publico/instalar/trafego.user.js
 // ==/UserScript==
 
 // gl:carregador trafego
@@ -19,7 +19,7 @@
   'use strict';
 
   const NOME = 'trafego';
-  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/trafego.js?via=carregador';
+  const URL = 'https://tampermonkey.glcapital-ti.net/tampermonkey/publico/codigo/trafego.js?via=carregador';
   // A última versão que rodou bem neste navegador: vale se o servidor não responder
   const GUARDADO = `gl_tm_${NOME}`;
   // Onde o carregador antigo guardava a dele, na forma {codigo}
