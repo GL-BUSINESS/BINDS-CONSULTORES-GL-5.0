@@ -1,50 +1,50 @@
 // ==UserScript==
 // @name         ChatGuru - Ligar Otimizador
 // @namespace    ChatGuru - Ligar Otimizador
-// @version      2.2
+// @version      2.3
 // @match        https://s12.chatguru.app/*
 // @grant        none
 // @run-at       document-start
-// @description  Carregador: roda codigo/chatguru-otimizador.js ANTES da página, da cópia guardada, e busca a versão nova no GitHub para a próxima abertura
-// @updateURL    https://raw.githubusercontent.com/GL-BUSINESS/BINDS-CONSULTORES-GL-5.0/main/chatguru-otimizador.user.js
-// @downloadURL  https://raw.githubusercontent.com/GL-BUSINESS/BINDS-CONSULTORES-GL-5.0/main/chatguru-otimizador.user.js
+// @description  Carregador: busca o código deste script no servidor da GL a cada abertura da página
+// @updateURL    https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/otimizador.user.js
+// @downloadURL  https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/otimizador.user.js
 // ==/UserScript==
 
-// CARREGADOR DO OTIMIZADOR — diferente dos outros carregadores deste repositório, de propósito.
+// gl:carregador otimizador (cedo)
+// CARREGADOR DE QUEM TEM DE RODAR ANTES DA PÁGINA — diferente do carregador comum, de propósito.
 //
-// O otimizador só entrega o principal se rodar ANTES do ChatGuru: o modo produção do Vue e o
-// bloqueio dos rastreadores que vêm no HTML não se aplicam com o app já rodando. Os outros
-// carregadores baixam o código do GitHub e só então rodam — tarde demais para isso (foi assim que
-// o otimizador rodou de 23/09/2026 até a versão 2.2 deste carregador, com `prodMode: 'skipped-late'`).
-//
-// Então este aqui:
+// Este script só entrega o principal se rodar ANTES do app da página. Baixar e só então rodar é
+// tarde demais. Então este aqui:
 //   1. roda NA HORA a cópia guardada neste navegador (a última que baixou e conferiu), sem rede;
-//   2. em segundo plano, baixa codigo/chatguru-otimizador.js do GitHub; se mudou e a sintaxe
-//      confere, guarda para a PRÓXIMA abertura.
-// Consequência: mudou o código na main, vale no SEGUNDO F5 de cada PC (o primeiro baixa, o segundo
-// roda) — e não no primeiro, como nos outros scripts.
-// PC que nunca rodou (sem cópia guardada): baixa e roda como antes, tarde, e na abertura seguinte
-// já entra cedo.
-// Cópia guardada que der erro ao rodar é descartada e marcada: não roda de novo, nem é baixada de
-// novo, até o código da main mudar.
+//   2. em segundo plano, busca o código no servidor da GL; se mudou e a sintaxe confere, guarda para
+//      a PRÓXIMA abertura.
+// Consequência: mudou o código no servidor, vale no SEGUNDO F5 de cada PC (o primeiro baixa, o
+// segundo roda). Cópia guardada que der erro ao rodar é descartada e marcada: não roda de novo, nem
+// é guardada de novo, até o código do servidor mudar.
 //
-// SEM ASSINATURA, decisão do dono em 25/09/2026, "desde que só essas 3 contas possam alterar":
-// quem escreve na main deste repositório roda código no ChatGuru de todos os consultores, com a
-// sessão deles. Hoje escrevem só os 3 Owners da GL-BUSINESS (Base role Read, deploy keys
-// desligadas pela organização). Dar escrita a mais alguém é dar isso junto.
+// O MESMO texto vale em dois lugares: dentro do script instalado no Tampermonkey e, como PONTE, no
+// endereço antigo do GitHub, onde os scripts instalados antes de 12/2026 ainda buscam o código.
+// Sai do tampermonkey-api (app/scripts/carregador-cedo.js, montado por app/codigo.py): não edite a cópia.
 (function () {
   'use strict';
 
-  // O otimizador não faz nada dentro de iframe (o código confere isso): nem baixa
+  // Dentro de iframe o script não faz nada (o código confere isso): nem baixa
   try { if (window.top !== window) return; } catch (e) { return; }
 
-  const NOME = 'chatguru-otimizador';
-  const URL = `https://raw.githubusercontent.com/GL-BUSINESS/BINDS-CONSULTORES-GL-5.0/main/codigo/${NOME}.js`;
-  // A cópia que roda na abertura. A mesma chave e a mesma forma do carregador antigo ({codigo}),
-  // para o PC que já tinha o otimizador entrar cedo desde a primeira abertura com este carregador.
-  const GUARDADO = `gl_codigo_${NOME}`;
+  const NOME = 'otimizador';
+  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/otimizador.js?via=carregador';
+  // A cópia que roda na abertura
+  const GUARDADO = `gl_tm_${NOME}`;
   // A assinatura da versão que deu erro ao rodar: essa não roda nem é guardada de novo
-  const RUIM = `gl_codigo_${NOME}_ruim`;
+  const RUIM = `gl_tm_${NOME}_ruim`;
+  // Onde o carregador antigo guardava a dele, na forma {codigo}
+  const ANTIGO = 'gl_codigo_' + 'chatguru-otimizador';
+  // Todo carregador (e toda ponte) tem esta marca; código de script não tem
+  const MARCA = 'gl:carregador';
+  // Só na ponte: o código do dia em que ela foi gerada. Serve a UMA abertura por PC — a primeira
+  // em que o carregador antigo já guardou a ponte no lugar da cópia dele e não há de onde herdar.
+  // No script instalado é null.
+  const SEMENTE = null;
 
   function lerLocal(chave) {
     try { return localStorage.getItem(chave); } catch (e) { return null; }
@@ -55,10 +55,6 @@
   function apagarLocal(chave) {
     try { localStorage.removeItem(chave); } catch (e) { /* sem storage */ }
   }
-  function ler() {
-    try { return (JSON.parse(lerLocal(GUARDADO)) || {}).codigo || null; } catch (e) { return null; }
-  }
-  const guardar = (codigo) => gravarLocal(GUARDADO, JSON.stringify({ codigo }));
 
   // Tamanho + soma: basta para reconhecer "a mesma versão que falhou"
   function assinatura(codigo) {
@@ -78,9 +74,9 @@
     try {
       const r = await fetch(URL, { cache: 'no-store', credentials: 'omit', signal: ctl.signal });
       if (r.ok) return await r.text();
-      console.warn(`[gl] ${NOME}: o GitHub respondeu HTTP ${r.status}`);
+      console.warn(`[gl] ${NOME}: o servidor respondeu HTTP ${r.status}`);
     } catch (e) {
-      console.warn(`[gl] ${NOME}: não baixei o código do GitHub`, e);
+      console.warn(`[gl] ${NOME}: não baixei o código do servidor`, e);
     } finally {
       clearTimeout(prazo);
     }
@@ -110,14 +106,23 @@
     setTimeout(() => aviso.remove(), 15000);
   }
 
-  const NAO_CARREGOU = `${NOME} não carregou (GitHub fora do ar ou código com erro): o otimizador está desligado. Avise o TI.`;
+  const NAO_CARREGOU = `${NOME} não carregou (servidor fora do ar ou código com erro): este script está desligado. Avise o TI.`;
   const DEU_ERRO = `${NOME}: o código deu erro ao rodar. Avise o TI.`;
 
   // ── 1. na hora, antes da página: a cópia guardada ──────────────────────────────────────────────
+  // Na primeira vez neste navegador ela vem do carregador antigo (se lá houver código de verdade,
+  // e não a ponte) ou, na ponte, da semente.
+  let guardado = lerLocal(GUARDADO);
+  if (!guardado) {
+    let antigo = null;
+    try { antigo = (JSON.parse(lerLocal(ANTIGO)) || {}).codigo; } catch (e) { /* nada guardado lá */ }
+    guardado = (typeof antigo === 'string' && antigo && !antigo.includes(MARCA)) ? antigo : SEMENTE;
+    if (guardado && assinatura(guardado) !== lerLocal(RUIM)) gravarLocal(GUARDADO, guardado);
+  }
+
   let rodou = null;        // o código que rodou nesta abertura
   let quebrou = false;     // rodou e deu erro no meio: nada mais roda por cima nesta abertura
 
-  const guardado = ler();
   if (guardado && assinatura(guardado) !== lerLocal(RUIM)) {
     try {
       rodar(guardado, 'guardado neste navegador');
@@ -127,7 +132,7 @@
       gravarLocal(RUIM, assinatura(guardado));
       apagarLocal(GUARDADO);
       // Erro de sintaxe não chega a rodar nada: dá para rodar a versão baixada logo abaixo.
-      // Erro no meio da execução pode ter ligado metade do otimizador: outra por cima duplicaria.
+      // Erro no meio da execução pode ter ligado metade do script: outra por cima duplicaria.
       if (!(e instanceof SyntaxError)) {
         quebrou = true;
         avisar(DEU_ERRO);
@@ -135,27 +140,27 @@
     }
   }
 
-  // ── 2. em segundo plano: a versão da main, para a próxima abertura ─────────────────────────────
+  // ── 2. em segundo plano: a versão do servidor, para a próxima abertura ─────────────────────────
   (async () => {
     const novo = await baixar();
     if (!novo || assinatura(novo) === lerLocal(RUIM) || !sintaxeConfere(novo)) {
-      if (novo) console.warn(`[gl] ${NOME}: a versão do GitHub tem erro; fica a que está`);
+      if (novo) console.warn(`[gl] ${NOME}: a versão do servidor tem erro; fica a que está`);
       if (!rodou && !quebrou) avisar(NAO_CARREGOU);
       return;
     }
     if (novo === rodou) return;                       // nada mudou
     if (rodou || quebrou) {                           // vale na próxima abertura
-      if (guardar(novo)) console.log(`[gl] ${NOME}: versão nova guardada; vale na próxima abertura`);
+      if (gravarLocal(GUARDADO, novo)) console.log(`[gl] ${NOME}: versão nova guardada; vale na próxima abertura`);
       return;
     }
     // Nada rodou nesta abertura (PC novo, ou a cópia guardada era a que falhou): roda agora, tarde,
     // e a próxima abertura já entra cedo.
     try {
-      rodar(novo, 'do GitHub');
-      guardar(novo);
+      rodar(novo, 'do servidor');
+      gravarLocal(GUARDADO, novo);
       apagarLocal(RUIM);
     } catch (e) {
-      console.error(`[gl] ${NOME}: o código do GitHub falhou`, e);
+      console.error(`[gl] ${NOME}: o código do servidor falhou`, e);
       gravarLocal(RUIM, assinatura(novo));
       avisar(DEU_ERRO);
     }

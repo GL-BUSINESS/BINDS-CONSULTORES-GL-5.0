@@ -1,36 +1,50 @@
 // ==UserScript==
 // @name         ChatGuru TRAFEGO
 // @namespace    credfacil
-// @version      1.3
+// @version      1.4
 // @match        https://s12.chatguru.app/*
 // @grant        none
 // @run-at       document-idle
-// @description  Carregador: baixa e roda codigo/chatguru-trafego.js do GitHub a cada abertura do ChatGuru
-// @updateURL    https://raw.githubusercontent.com/GL-BUSINESS/BINDS-CONSULTORES-GL-5.0/main/chatguru-trafego.user.js
-// @downloadURL  https://raw.githubusercontent.com/GL-BUSINESS/BINDS-CONSULTORES-GL-5.0/main/chatguru-trafego.user.js
+// @description  Carregador: busca o código deste script no servidor da GL a cada abertura da página
+// @updateURL    https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/trafego.user.js
+// @downloadURL  https://gateway-s2.glcapital-ti.net/tampermonkey/publico/instalar/trafego.user.js
 // ==/UserScript==
 
-// CARREGADOR — este arquivo não muda mais. O código de verdade é codigo/chatguru-trafego.js, baixado do
-// GitHub toda vez que o ChatGuru abre: mudou lá, vale no próximo F5 de todo mundo (o GitHub guarda
-// cópia por até 5 min).
-//
-// SEM ASSINATURA, decisão do dono em 25/09/2026, "desde que só essas 3 contas possam alterar":
-// quem escreve na main deste repositório roda código no ChatGuru de todos os consultores, com a
-// sessão deles. Hoje escrevem só os 3 Owners da GL-BUSINESS (Base role Read, deploy keys
-// desligadas pela organização). Dar escrita a mais alguém é dar isso junto.
+// gl:carregador trafego
+// CARREGADOR — busca o código deste script no servidor da GL a cada abertura da página, e roda.
+// O MESMO texto vale em dois lugares: dentro do script instalado no Tampermonkey e, como PONTE, no
+// endereço antigo do GitHub, onde os scripts instalados antes de 12/2026 ainda buscam o código.
+// Sai do tampermonkey-api (app/scripts/carregador.js, montado por app/codigo.py): não edite a cópia.
 (function () {
   'use strict';
 
-  const NOME = 'chatguru-trafego';
-  const URL = `https://raw.githubusercontent.com/GL-BUSINESS/BINDS-CONSULTORES-GL-5.0/main/codigo/${NOME}.js`;
-  // A última versão que rodou bem: vale se o GitHub não responder
-  const GUARDADO = `gl_codigo_${NOME}`;
+  const NOME = 'trafego';
+  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/trafego.js?via=carregador';
+  // A última versão que rodou bem neste navegador: vale se o servidor não responder
+  const GUARDADO = `gl_tm_${NOME}`;
+  // Onde o carregador antigo guardava a dele, na forma {codigo}
+  const ANTIGO = 'gl_codigo_' + 'chatguru-trafego';
+  // Todo carregador (e toda ponte) tem esta marca; código de script não tem
+  const MARCA = 'gl:carregador';
 
-  function ler() {
-    try { return (JSON.parse(localStorage.getItem(GUARDADO)) || {}).codigo || null; } catch (e) { return null; }
+  function lerLocal(chave) {
+    try { return localStorage.getItem(chave); } catch (e) { return null; }
   }
-  function guardar(codigo) {
-    try { localStorage.setItem(GUARDADO, JSON.stringify({ codigo })); } catch (e) { /* sem storage */ }
+  function gravarLocal(chave, valor) {
+    try { localStorage.setItem(chave, valor); } catch (e) { /* sem storage: só não guarda */ }
+  }
+
+  // A reserva é lida JÁ, antes de qualquer espera. Na primeira vez neste navegador ela herda a
+  // cópia do carregador antigo — e tem de ser agora: quando este texto roda como ponte, o antigo
+  // grava a ponte por cima da cópia dele assim que esta função devolve.
+  let reserva = lerLocal(GUARDADO);
+  if (!reserva) {
+    let antigo = null;
+    try { antigo = (JSON.parse(lerLocal(ANTIGO)) || {}).codigo; } catch (e) { /* nada guardado lá */ }
+    if (typeof antigo === 'string' && antigo && !antigo.includes(MARCA)) {
+      reserva = antigo;
+      gravarLocal(GUARDADO, antigo);
+    }
   }
 
   async function baixar() {
@@ -39,9 +53,9 @@
     try {
       const r = await fetch(URL, { cache: 'no-store', credentials: 'omit', signal: ctl.signal });
       if (r.ok) return await r.text();
-      console.warn(`[gl] ${NOME}: o GitHub respondeu HTTP ${r.status}`);
+      console.warn(`[gl] ${NOME}: o servidor respondeu HTTP ${r.status}`);
     } catch (e) {
-      console.warn(`[gl] ${NOME}: não baixei o código do GitHub`, e);
+      console.warn(`[gl] ${NOME}: não baixei o código do servidor`, e);
     } finally {
       clearTimeout(prazo);
     }
@@ -70,11 +84,11 @@
     const novo = await baixar();
     if (novo) {
       try {
-        rodar(novo, 'do GitHub');
-        guardar(novo);
+        rodar(novo, 'do servidor');
+        gravarLocal(GUARDADO, novo);
         return;
       } catch (e) {
-        console.error(`[gl] ${NOME}: o código do GitHub falhou`, e);
+        console.error(`[gl] ${NOME}: o código do servidor falhou`, e);
         // Erro de sintaxe não chega a rodar nada, então dá para cair na versão guardada. Erro no
         // meio da execução pode já ter ligado metade do script: rodar a velha em cima duplicaria.
         if (!(e instanceof SyntaxError)) {
@@ -83,15 +97,14 @@
         }
       }
     }
-    const velho = ler();
-    if (velho && velho !== novo) {
+    if (reserva && reserva !== novo) {
       try {
-        rodar(velho, 'guardado neste navegador');
+        rodar(reserva, 'guardado neste navegador');
         return;
       } catch (e) {
         console.error(`[gl] ${NOME}: o código guardado também falhou`, e);
       }
     }
-    avisar(`${NOME} não carregou (GitHub fora do ar ou código com erro): os atalhos dele estão desligados. Avise o TI.`);
+    avisar(`${NOME} não carregou (servidor fora do ar ou código com erro): este script está desligado. Avise o TI.`);
   })();
 })();

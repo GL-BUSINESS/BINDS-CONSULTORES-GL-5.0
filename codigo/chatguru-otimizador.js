@@ -1,876 +1,156 @@
-// chatguru-otimizador — o código de verdade do userscript chatguru-otimizador.user.js, que agora é só o carregador.
-// Editou aqui e subiu na main: vale no SEGUNDO F5 de cada PC, sem mexer no @version — o carregador roda
-// a cópia guardada antes da página e baixa esta versão para a abertura seguinte (ver o README).
-// Roda no escopo da página do ChatGuru.
-
+// gl:carregador otimizador (cedo)
+// CARREGADOR DE QUEM TEM DE RODAR ANTES DA PÁGINA — diferente do carregador comum, de propósito.
+//
+// Este script só entrega o principal se rodar ANTES do app da página. Baixar e só então rodar é
+// tarde demais. Então este aqui:
+//   1. roda NA HORA a cópia guardada neste navegador (a última que baixou e conferiu), sem rede;
+//   2. em segundo plano, busca o código no servidor da GL; se mudou e a sintaxe confere, guarda para
+//      a PRÓXIMA abertura.
+// Consequência: mudou o código no servidor, vale no SEGUNDO F5 de cada PC (o primeiro baixa, o
+// segundo roda). Cópia guardada que der erro ao rodar é descartada e marcada: não roda de novo, nem
+// é guardada de novo, até o código do servidor mudar.
+//
+// O MESMO texto vale em dois lugares: dentro do script instalado no Tampermonkey e, como PONTE, no
+// endereço antigo do GitHub, onde os scripts instalados antes de 12/2026 ainda buscam o código.
+// Sai do tampermonkey-api (app/scripts/carregador-cedo.js, montado por app/codigo.py): não edite a cópia.
 (function () {
   'use strict';
-  if (window.top !== window) return;
-  // Editor de chatbot (/chatbot/…): o otimizador não mexe nessa página
-  if (/^\/chatbot(\/|$)/.test(location.pathname)) {
-    console.log('[CG-Turbo] desligado em ' + location.pathname);
-    return;
+
+  // Dentro de iframe o script não faz nada (o código confere isso): nem baixa
+  try { if (window.top !== window) return; } catch (e) { return; }
+
+  const NOME = 'otimizador';
+  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/otimizador.js?via=ponte';
+  // A cópia que roda na abertura
+  const GUARDADO = `gl_tm_${NOME}`;
+  // A assinatura da versão que deu erro ao rodar: essa não roda nem é guardada de novo
+  const RUIM = `gl_tm_${NOME}_ruim`;
+  // Onde o carregador antigo guardava a dele, na forma {codigo}
+  const ANTIGO = 'gl_codigo_' + 'chatguru-otimizador';
+  // Todo carregador (e toda ponte) tem esta marca; código de script não tem
+  const MARCA = 'gl:carregador';
+  // Só na ponte: o código do dia em que ela foi gerada. Serve a UMA abertura por PC — a primeira
+  // em que o carregador antigo já guardou a ponte no lugar da cópia dele e não há de onde herdar.
+  // No script instalado é null.
+  const SEMENTE = "// OTIMIZADOR — o código do script que deixa a página mais leve.\n// Mora no tampermonkey-api (app/scripts/). Mudou aqui e o serviço foi publicado: vale no SEGUNDO F5 de\n// cada PC, sem mexer na versão do script instalado — o carregador roda a cópia guardada antes da página\n// e busca esta versão para a abertura seguinte (app/scripts/carregador-cedo.js).\n// Roda no escopo da página do ChatGuru.\n\n(function () {\n  'use strict';\n  if (window.top !== window) return;\n  // Editor de chatbot (/chatbot/…): o otimizador não mexe nessa página\n  if (/^\\/chatbot(\\/|$)/.test(location.pathname)) {\n    console.log('[CG-Turbo] desligado em ' + location.pathname);\n    return;\n  }\n  if (window.__cgTurbo) {\n    console.warn('[CG-Turbo] outra cópia ou versão do ChatGuru Turbo já está ativa. Desative a antiga no Tampermonkey.');\n    return;\n  }\n\n  const VERSION = '2.1.3';\n  const TAG = '[CG-Turbo]';\n\n  // ============================ CONFIGURAÇÃO ============================\n  // Para mudar sem editar o arquivo, no console do ChatGuru (F12):\n  //   __cgTurbo.setConfig({ maxCards: 500 })   e recarregue a página.\n  //   __cgTurbo.resetConfig()                  volta aos padrões abaixo.\n  const DEFAULTS = {\n    blockTrackers: true,      // Clarity, Google Tag Manager/Analytics/Ads, Facebook, LinkedIn, HubSpot, Beamer, Userflow\n    keepSupportChat: false,   // true = mantém o chat de suporte do HubSpot\n    prodMode: true,           // Vue da lista em modo produção (o site publica o Vue em modo desenvolvimento)\n    fixUpdateCard: true,      // não re-renderiza todos os cards a cada evento; só os afetados\n    skipIndexChurn: true,     // card que só mudou de posição na lista não é redesenhado\n    batchMs: 1000,            // em uso: aplica os eventos da lista no máximo 1x por segundo\n    idleBatchMs: 3000,        // sem mexer no mouse/teclado há idleAfterMs: 1x a cada 3 s (0 = igual a batchMs)\n    idleAfterMs: 120000,      // tempo sem interação para contar como inativo\n    hiddenBatchMs: 30000,     // aba oculta: 1x a cada 30 s, e na hora em que você volta (0 = igual a batchMs)\n    maxQueue: 5000,           // teto da fila de eventos pendentes (mínimo 500)\n    maxCards: 300,            // teto da lista de chats (0 = sem teto; mínimo 100). Cresce quando você rola a lista\n    pageSize: 100,            // chats por página no servidor do ChatGuru\n    memoDates: true,          // cacheia o cálculo \"há X minutos\" por minuto\n    lazyCards: true,          // cards fora da tela não são desenhados\n    lazyImages: true,         // avatares da lista só carregam quando aparecem\n    debounceResizeMs: 150,    // redimensionar a janela recalcula o layout 1x em vez de dezenas (0 = desliga)\n    fixScroll: true,          // a página e o contêiner das colunas não rolam no lugar da lista\n    log: true,\n  };\n  // limites aceitos para os números (valores fora são corrigidos)\n  const RANGES = {\n    batchMs: [0, 60000], idleBatchMs: [0, 600000], idleAfterMs: [5000, 3600000], hiddenBatchMs: [0, 600000],\n    maxQueue: [500, 100000], maxCards: [0, 20000], pageSize: [10, 1000], debounceResizeMs: [0, 2000],\n  };\n  // ======================================================================\n\n  const CFG_KEY = 'cgTurbo.cfg';\n  function normalize(k, v) {\n    if (!Object.prototype.hasOwnProperty.call(DEFAULTS, k)) return { ok: false, why: 'opção desconhecida' };\n    const d = DEFAULTS[k];\n    if (typeof d === 'boolean') {\n      if (typeof v !== 'boolean') return { ok: false, why: 'use true ou false' };\n      return { ok: true, v };\n    }\n    const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;\n    if (typeof n !== 'number' || !isFinite(n)) return { ok: false, why: 'use um número' };\n    let x = Math.floor(n);\n    const r = RANGES[k];\n    if (r) x = Math.min(r[1], Math.max(r[0], x));\n    if (k === 'maxCards' && x > 0 && x < 100) x = 100;\n    return { ok: true, v: x };\n  }\n\n  const CFG = Object.assign({}, DEFAULTS);\n  try {\n    const saved = JSON.parse(localStorage.getItem(CFG_KEY) || 'null');\n    if (saved && typeof saved === 'object') {\n      for (const k of Object.keys(saved)) {\n        const r = normalize(k, saved[k]);\n        if (r.ok) CFG[k] = r.v;\n      }\n    }\n  } catch (_) { /* localStorage indisponível: usa os padrões */ }\n\n  const log = (...a) => { if (CFG.log) console.info(TAG, ...a); };\n  const stats = {\n    version: VERSION, mode: '', prodMode: 'off', blocked: [], errors: [],\n    events: 0, flushes: 0, applied: 0, badEvents: 0, flushMs: 0, flushByMode: {}, sched: 'active',\n    dropped: 0, trimmed: 0, trimSkipped: 0, maxSeenCards: 0, pageBumps: 0, reconnects: 0,\n    dateHits: 0, dateMiss: 0, lazyImgs: 0, resizesHeld: 0, resizesFired: 0,\n    instRebuilds: 0, indexFixed: 0, forwardSyncs: 0, scrollFixes: 0, scrollContained: 0,\n  };\n  const api = {\n    CFG, stats,\n    setConfig(obj) {\n      if (!obj || typeof obj !== 'object') { console.warn(TAG, 'use __cgTurbo.setConfig({ opção: valor })'); return; }\n      let cur = {};\n      try { cur = JSON.parse(localStorage.getItem(CFG_KEY) || '{}') || {}; } catch (_) { /* ignore */ }\n      const applied = {};\n      for (const k of Object.keys(obj)) {\n        const r = normalize(k, obj[k]);\n        if (!r.ok) { console.warn(TAG, 'ignorado \"' + k + '\": ' + r.why); continue; }\n        if (r.v !== obj[k]) console.warn(TAG, '\"' + k + '\" ajustado para ' + r.v);\n        cur[k] = r.v; applied[k] = r.v;\n      }\n      try {\n        localStorage.setItem(CFG_KEY, JSON.stringify(cur));\n        console.info(TAG, 'configuração salva:', applied, '— recarregue a página para aplicar');\n      } catch (e) { console.warn(TAG, 'não consegui salvar a configuração', e); }\n    },\n    resetConfig() {\n      try { localStorage.removeItem(CFG_KEY); console.info(TAG, 'configuração padrão restaurada; recarregue a página'); } catch (_) { /* ignore */ }\n    },\n    dump() {\n      const s = Object.assign({}, stats, {\n        blocked: stats.blocked.length, errors: stats.errors.join(', ') || '-',\n        flushByMode: JSON.stringify(stats.flushByMode),\n        avgFlushMs: stats.flushes ? +(stats.flushMs / stats.flushes).toFixed(1) : 0,\n      });\n      console.table(s);\n      return s;\n    },\n  };\n  window.__cgTurbo = api;\n\n  // Cada otimização roda isolada: se uma falhar, as outras continuam.\n  function safe(name, fn) {\n    try { return fn(); } catch (e) { stats.errors.push(name); console.warn(TAG, name + ' falhou', e); }\n  }\n\n  // executa cb assim que <head> existir (document-start pode rodar antes do <html>)\n  function whenHead(cb) {\n    if (document.head) { cb(); return; }\n    const mo = new MutationObserver(() => { if (document.head) { mo.disconnect(); cb(); } });\n    mo.observe(document, { childList: true, subtree: true });\n  }\n\n  // Se o Tampermonkey injetar tarde (depois do app já rodar), algumas coisas não se aplicam.\n  const LATE = document.readyState !== 'loading' || !!window.CGChatList || !!window.testeVueJS;\n\n  // ---------------------------------------------------------------------\n  // 1. Vue em modo produção\n  //    O bundle da lista (app.chatlist.js) foi compilado com os \"process.env\"\n  //    trocados por objetos vazios ({}), então todo teste NODE_ENV!==\"production\"\n  //    é verdadeiro: validação de props, avisos e proxies extras a cada render.\n  //    Uma propriedade NODE_ENV=\"production\" não enumerável em Object.prototype\n  //    faz esses objetos vazios herdarem o valor certo. Medido: DOM idêntico,\n  //    re-render da lista ~35% mais barato.\n  // ---------------------------------------------------------------------\n  safe('prodMode', () => {\n    if (!CFG.prodMode) return;\n    if (LATE) { stats.prodMode = 'skipped-late'; return; } // trocar de modo com o app rodando não é seguro\n    if (Object.prototype.hasOwnProperty.call(Object.prototype, 'NODE_ENV')) return;\n    Object.defineProperty(Object.prototype, 'NODE_ENV', {\n      value: 'production', writable: true, configurable: true, enumerable: false,\n    });\n    stats.prodMode = 'on';\n  });\n\n  // ---------------------------------------------------------------------\n  // 2. Bloqueio de scripts de terceiros (rastreadores e widgets)\n  // ---------------------------------------------------------------------\n  const BLOCK = [];\n  if (CFG.blockTrackers) {\n    BLOCK.push(\n      /clarity\\.ms/i,\n      /googletagmanager\\.com/i,\n      /google-analytics\\.com/i,\n      /googleadservices\\.com|doubleclick\\.net|googlesyndication\\.com/i,\n      /connect\\.facebook\\.net|facebook\\.com\\/tr/i,\n      /licdn\\.com|ads\\.linkedin\\.com/i,\n      /hs-analytics\\.net|hs-banner\\.com|hubspotfeedback\\.com|hsadspixel\\.net|hscollectedforms\\.net|hsforms\\.net/i,\n      /getbeamer\\.com/i,\n      /userflow\\.com/i\n    );\n    if (!CFG.keepSupportChat) BLOCK.push(/hs-scripts\\.com|usemessages\\.com|hubspot\\.com/i);\n  }\n  const isBlocked = (url) => !!url && BLOCK.some((re) => re.test(String(url)));\n\n  function neutralize(el, url) {\n    try {\n      el.type = 'text/blocked';\n      el.removeAttribute('src');\n      el.setAttribute('data-cg-blocked', String(url).slice(0, 120));\n    } catch (_) { /* ignore */ }\n    if (stats.blocked.length < 200) stats.blocked.push(String(url).slice(0, 90));\n  }\n\n  if (BLOCK.length) {\n    // (a) scripts criados por JS (GTM, Clarity, HubSpot, Userflow...)\n    safe('bloqueio:src', () => {\n      const srcDesc = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, 'src');\n      if (srcDesc && srcDesc.set) {\n        Object.defineProperty(HTMLScriptElement.prototype, 'src', {\n          configurable: true,\n          enumerable: srcDesc.enumerable,\n          get() { return srcDesc.get.call(this); },\n          set(v) { if (isBlocked(v)) { neutralize(this, v); return; } srcDesc.set.call(this, v); },\n        });\n      }\n      const origSetAttribute = Element.prototype.setAttribute;\n      Element.prototype.setAttribute = function (name, value) {\n        if (this instanceof HTMLScriptElement && String(name).toLowerCase() === 'src' && isBlocked(value)) {\n          neutralize(this, value);\n          return;\n        }\n        return origSetAttribute.call(this, name, value);\n      };\n    });\n\n    // (b) scripts/iframes/links que vêm no HTML: remove antes de executar.\n    //     Durante a carga observa o documento inteiro; depois do \"load\" passa a\n    //     olhar só os filhos diretos de <head> e <body>, que é onde os scripts\n    //     injetados por JS aparecem. Assim a lista de chats, que muda o tempo\n    //     todo, não gera trabalho para este observador.\n    safe('bloqueio:observer', () => {\n      const scan = (records) => {\n        for (const r of records) {\n          for (const n of r.addedNodes) {\n            if (n.nodeType !== 1) continue;\n            const tag = n.tagName;\n            if (tag === 'SCRIPT') {\n              const u = n.getAttribute('src');\n              if (isBlocked(u)) { neutralize(n, u); n.remove(); }\n            } else if (tag === 'IFRAME' && isBlocked(n.getAttribute('src'))) {\n              n.remove();\n            } else if (tag === 'LINK' && isBlocked(n.getAttribute('href'))) {\n              n.remove();\n            }\n          }\n        }\n      };\n      const blockObserver = new MutationObserver(scan);\n      const downgrade = () => safe('bloqueio:downgrade', () => {\n        scan(blockObserver.takeRecords());\n        blockObserver.disconnect();\n        if (document.head) blockObserver.observe(document.head, { childList: true });\n        if (document.body) blockObserver.observe(document.body, { childList: true });\n      });\n      if (document.readyState === 'complete') { downgrade(); return; }\n      blockObserver.observe(document, { childList: true, subtree: true });\n      window.addEventListener('load', downgrade, { once: true });\n    });\n\n    // (c) Firefox executa scripts do HTML mesmo removidos; este evento só existe lá\n    safe('bloqueio:firefox', () => {\n      document.addEventListener('beforescriptexecute', (e) => {\n        const s = e.target;\n        const u = s && (s.getAttribute('src') || s.getAttribute('data-cg-blocked'));\n        if (u && isBlocked(u)) { e.preventDefault(); e.stopPropagation(); }\n      }, true);\n    });\n\n    // (d) globais inertes para os snippets inline do site não quebrarem\n    safe('bloqueio:stubs', () => {\n      const noop = function () {};\n      const chain = () => { const f = function () { return f; }; return f; };\n      const stubs = {\n        userflow: new Proxy({}, { get: (t, k) => (k === 'then' || typeof k === 'symbol' ? undefined : () => Promise.resolve()) }),\n        Beamer: { init: noop, update: noop, show: noop, hide: noop, destroy: noop, forceButtonUpdate: noop, setNotificationHandler: noop },\n        lintrk: chain(),\n      };\n      if (!CFG.keepSupportChat) {\n        stubs.HubSpotConversations = {\n          widget: { load: noop, open: noop, close: noop, remove: noop, refresh: noop, status: () => ({ loaded: false }) },\n          on: noop, off: noop, clear: noop, resetAndReloadWidget: noop,\n        };\n      }\n      for (const k of Object.keys(stubs)) {\n        try { if (!(k in window)) window[k] = stubs[k]; } catch (_) { /* ignore */ }\n      }\n    });\n  }\n\n  // ---------------------------------------------------------------------\n  // 3. CSS: cards fora da tela não são desenhados\n  // ---------------------------------------------------------------------\n  if (CFG.lazyCards) {\n    safe('css', () => whenHead(() => {\n      const style = document.createElement('style');\n      style.id = 'cg-turbo-css';\n      style.textContent = '#cg-chatlist .cg__card-container{content-visibility:auto;contain-intrinsic-size:auto 68px;}';\n      document.head.appendChild(style);\n    }));\n  }\n\n  // ---------------------------------------------------------------------\n  // 4. Avatares da lista com loading=lazy (observa só a lista, não a página)\n  // ---------------------------------------------------------------------\n  if (CFG.lazyImages) {\n    safe('lazyImages', () => {\n      const lazify = (img) => {\n        if (!img.hasAttribute('loading')) { img.setAttribute('loading', 'lazy'); img.setAttribute('decoding', 'async'); stats.lazyImgs++; }\n      };\n      const attach = (list) => {\n        const imgs = list.getElementsByTagName('img');\n        for (let i = 0; i < imgs.length; i++) lazify(imgs[i]);\n        new MutationObserver((records) => {\n          for (const r of records) {\n            for (const n of r.addedNodes) {\n              if (n.nodeType !== 1) continue;\n              if (n.tagName === 'IMG') { lazify(n); continue; }\n              if (n.firstElementChild) {\n                const inner = n.getElementsByTagName('img');\n                for (let i = 0; i < inner.length; i++) lazify(inner[i]);\n              }\n            }\n          }\n        }).observe(list, { childList: true, subtree: true });\n      };\n      const found = document.getElementById('cg-chatlist');\n      if (found) { attach(found); return; }\n      if (document.readyState === 'complete') return; // página sem lista de chats\n      const boot = new MutationObserver(() => {\n        const el = document.getElementById('cg-chatlist');\n        if (el) { boot.disconnect(); attach(el); }\n      });\n      boot.observe(document, { childList: true, subtree: true });\n      window.addEventListener('load', () => { if (!document.getElementById('cg-chatlist')) boot.disconnect(); }, { once: true });\n    });\n  }\n\n  // ---------------------------------------------------------------------\n  // 5. Resize: o app chama fix_sizes() (layout forçado + popover em centenas de\n  //    elementos) a CADA evento de resize. Segura os eventos e repassa 1 só\n  //    quando a janela para de mudar de tamanho.\n  // ---------------------------------------------------------------------\n  if (CFG.debounceResizeMs > 0) {\n    safe('resize', () => {\n      const FLAG = '__cgTurboResize';\n      let pending = 0;\n      window.addEventListener('resize', function (e) {\n        if (e[FLAG]) return;\n        e.stopImmediatePropagation();\n        stats.resizesHeld++;\n        clearTimeout(pending);\n        pending = setTimeout(() => {\n          const ev = new Event('resize');\n          ev[FLAG] = true;\n          stats.resizesFired++;\n          window.dispatchEvent(ev);\n        }, CFG.debounceResizeMs);\n      }, true);\n    });\n  }\n\n  // ---------------------------------------------------------------------\n  // 5b. Rolagem no contêiner errado\n  //    A tela de chats cabe na janela (o app calcula as alturas), mas às vezes a\n  //    página inteira ou o contêiner das três colunas fica rolado: o topo dos\n  //    filtros some e sobra uma faixa vazia embaixo da conversa.\n  //    (a) a lista/conversa que chega ao fim não repassa a rolagem para a página.\n  //        Só o rolador mais externo de cada coluna recebe overscroll-behavior:\n  //        contain. Aplicado em todos os elementos (1.1), qualquer coisa que rola\n  //        dentro de uma mensagem (conteúdo largo, caixinha com rolagem, 1 px de\n  //        sobra) segurava a roda e a conversa não andava;\n  //    (b) se a página ou um contêiner overflow:hidden acima da lista rolar\n  //        mesmo assim, volta para 0.\n  // ---------------------------------------------------------------------\n  if (CFG.fixScroll) {\n    const CONTAIN = 'data-cg-contain';\n    safe('scroll:css', () => whenHead(() => {\n      const style = document.createElement('style');\n      style.id = 'cg-turbo-scroll-css';\n      style.textContent = 'html:has(#cg-chatlist) [' + CONTAIN + ']{overscroll-behavior:contain;}';\n      document.head.appendChild(style);\n    }));\n    safe('scroll:contain', () => {\n      const canScroll = (o) => o === 'auto' || o === 'scroll' || o === 'overlay';\n      const cache = new WeakMap(); // elemento -> overflow auto/scroll?\n      const isScroller = (el) => {\n        let v = cache.get(el);\n        if (v === undefined) {\n          const st = getComputedStyle(el);\n          v = canScroll(st.overflowY) || canScroll(st.overflowX);\n          cache.set(el, v);\n        }\n        return v;\n      };\n      // Sobe do alvo até o contêiner que abraça a lista (ou o body) e marca o\n      // último rolador do caminho: a coluna. Os de dentro continuam repassando\n      // a rolagem para ela.\n      const mark = (e) => {\n        const list = document.getElementById('cg-chatlist');\n        if (!list) return;\n        let top = null;\n        for (let el = e.target; el && el.nodeType === 1 && el !== document.body && el !== document.documentElement; el = el.parentElement) {\n          if (el.hasAttribute(CONTAIN)) return;\n          if (el.contains(list)) break;\n          if (isScroller(el)) top = el;\n        }\n        if (!top) return;\n        top.setAttribute(CONTAIN, '');\n        stats.scrollContained++;\n      };\n      ['wheel', 'touchstart', 'pointerdown'].forEach((ev) =>\n        window.addEventListener(ev, (e) => safe('scroll:mark', () => mark(e)), { capture: true, passive: true }));\n    });\n    safe('scroll:guard', () => {\n      let cacheList = null;\n      let cache = new WeakMap(); // elemento -> deve ficar sem rolagem?\n      const isLayoutClip = (el, list) => {\n        if (cacheList !== list) { cacheList = list; cache = new WeakMap(); }\n        let v = cache.get(el);\n        if (v === undefined) {\n          const st = getComputedStyle(el);\n          const clip = (o) => o === 'hidden' || o === 'clip';\n          v = el.contains(list) && (clip(st.overflowY) || clip(st.overflowX));\n          cache.set(el, v);\n        }\n        return v;\n      };\n      let pending = null;\n      const reset = (el) => {\n        if (pending && pending.indexOf(el) >= 0) return;\n        if (!pending) {\n          pending = [];\n          requestAnimationFrame(() => {\n            const els = pending; pending = null;\n            for (const x of els) {\n              if (!x.scrollTop && !x.scrollLeft) continue;\n              x.scrollTop = 0; x.scrollLeft = 0;\n              if (!stats.scrollFixes) log('rolagem fora do lugar corrigida em', x);\n              stats.scrollFixes++;\n            }\n          });\n        }\n        pending.push(el);\n      };\n      document.addEventListener('scroll', (e) => {\n        const list = document.getElementById('cg-chatlist');\n        if (!list) return; // outras telas do ChatGuru rolam a página normalmente\n        const t = e.target;\n        if (t === document || t === document.documentElement || t === document.body) {\n          reset(document.scrollingElement || document.documentElement);\n          if (document.body) reset(document.body);\n        } else if (t && t.nodeType === 1 && isLayoutClip(t, list)) {\n          reset(t);\n        }\n      }, { capture: true, passive: true });\n    });\n  }\n\n  // ---------------------------------------------------------------------\n  // 6. Patches no app Vue da lista de chats (window.testeVueJS)\n  // ---------------------------------------------------------------------\n  // Percorre a árvore de componentes. fn(inst) pode devolver true (parar) ou 'skip' (não descer).\n  function walkTree(vnode, fn, depth) {\n    depth = depth || 0;\n    if (!vnode || depth > 40) return;\n    if (vnode.component) {\n      const r = fn(vnode.component);\n      if (r === true) return true;\n      if (r !== 'skip' && walkTree(vnode.component.subTree, fn, depth + 1) === true) return true;\n    }\n    const ch = vnode.children;\n    if (Array.isArray(ch)) {\n      for (let i = 0; i < ch.length; i++) {\n        const c = ch[i];\n        if (c && typeof c === 'object' && walkTree(c, fn, depth + 1) === true) return true;\n      }\n    }\n  }\n\n  function getCardDef(root) {\n    return root.$options && root.$options.components && root.$options.components.Card;\n  }\n\n  // Aplica fn nas opções do Card e na cópia mesclada que o Vue guarda em cache (se houver).\n  function patchCardOptions(root, Card, fn) {\n    fn(Card);\n    try {\n      const merged = root.$.appContext.optionsCache.get(Card);\n      if (merged && merged !== Card) fn(merged);\n    } catch (_) { /* ignore */ }\n  }\n\n  // Acrescenta um hook de ciclo de vida às opções do Card sem perder o original.\n  function addHook(opts, name, fn, after) {\n    const cur = opts[name];\n    if (Array.isArray(cur)) { if (after) cur.push(fn); else cur.unshift(fn); return; }\n    if (typeof cur === 'function') {\n      opts[name] = after\n        ? function () { const r = cur.apply(this, arguments); try { fn.call(this); } catch (_) { /* ignore */ } return r; }\n        : function () { try { fn.call(this); } catch (_) { /* ignore */ } return cur.apply(this, arguments); };\n      return;\n    }\n    opts[name] = fn;\n  }\n\n  function patchDateCalc(root) {\n    if (!CFG.memoDates) return;\n    const Card = getCardDef(root);\n    if (!Card || !Card.methods || typeof Card.methods.dateCalc !== 'function') { log('Card.dateCalc não encontrado; cache de datas desativado'); return; }\n    const orig = Card.methods.dateCalc;\n    if (orig.__cgTurbo) return;\n    const cache = new Map();\n    let bucket = -1;\n    const memo = function (date, tz) {\n      const b = Math.floor(Date.now() / 60000);\n      if (b !== bucket) { cache.clear(); bucket = b; }\n      const key = date + '|' + tz;\n      const hit = cache.get(key);\n      if (hit) { stats.dateHits++; this.hours = hit.h; return hit.v; }\n      stats.dateMiss++;\n      const v = orig.call(this, date, tz);\n      cache.set(key, { v, h: this.hours });\n      return v;\n    };\n    memo.__cgTurbo = true;\n    patchCardOptions(root, Card, (o) => { if (o.methods) o.methods.dateCalc = memo; });\n    walkTree(root.$.subTree, (inst) => {\n      if (inst.type === Card) {\n        try { inst.ctx.dateCalc = memo.bind(inst.proxy); } catch (_) { /* ignore */ }\n        return 'skip';\n      }\n    });\n    log('cache de datas instalado');\n  }\n\n  // A raiz passa \"index\" (posição na lista) para cada Card, mas o Card não usa\n  // essa prop. Toda vez que um chat sobe para o topo, os de baixo mudam de\n  // posição e o Vue redesenharia cada um à toa. Fixar index=0 nos vnodes recém\n  // criados faz o Vue ver \"nada mudou\" nesses cards.\n  function patchIndexChurn(root) {\n    if (!CFG.skipIndexChurn) return;\n    const Card = getCardDef(root);\n    const inst = root.$;\n    const orig = inst && inst.render;\n    if (!Card || typeof orig !== 'function' || orig.__cgTurbo) { log('render da lista não encontrado; posição dos cards continua sendo redesenhada'); return; }\n    const src = Card.props ? Object.keys(Card.props) : [];\n    if (src.indexOf('index') < 0) return;\n    // prova de que o template do Card não lê \"index\"\n    const cardRender = Card.render ? Function.prototype.toString.call(Card.render) : '';\n    if (!cardRender || /\\.index\\b/.test(cardRender)) { log('o Card passou a usar \"index\"; otimização de posição desligada'); return; }\n    let fixed = 0;\n    const fix = (vnode, depth) => {\n      const ch = vnode && vnode.children;\n      if (!Array.isArray(ch) || depth > 60) return;\n      for (let i = 0; i < ch.length; i++) {\n        const c = ch[i];\n        if (!c || typeof c !== 'object') continue;\n        if (c.type === Card) {\n          if (c.props && typeof c.props.index === 'number' && c.props.index !== 0) { c.props.index = 0; fixed++; }\n          continue;\n        }\n        fix(c, depth + 1);\n      }\n    };\n    const wrapped = function () {\n      const vn = orig.apply(this, arguments);\n      try { fixed = 0; fix(vn, 0); stats.indexFixed += fixed; } catch (_) { /* ignore */ }\n      return vn;\n    };\n    wrapped.__cgTurbo = true;\n    inst.render = wrapped;\n    log('cards que só mudam de posição não são mais redesenhados');\n  }\n\n  function patchUpdateCard(root) {\n    const bound = root.updateCard;\n    if (typeof bound !== 'function') { log('updateCard não encontrado; nada a fazer'); return; }\n    if (bound.__cgTurbo) return;\n\n    const methods = (root.$options && root.$options.methods) || {};\n    const rawSrc = methods.updateCard ? Function.prototype.toString.call(methods.updateCard) : '';\n    const removers = [...rawSrc.matchAll(/this\\.(removeBecauseOf\\w+)/g)].map((m) => m[1]);\n    const canReplicate = CFG.fixUpdateCard && removers.length > 0 && rawSrc.includes('webSocketInput') &&\n      typeof root.orderRefresh === 'function' && typeof root.orderByDate === 'function' && Array.isArray(root.cards);\n    stats.mode = canReplicate ? 'batch+targeted' : 'batch-only';\n    if (!canReplicate) log('updateCard tem formato desconhecido nesta versão do site; aplicando só o agrupamento de eventos');\n\n    const Card = getCardDef(root);\n    const wsWatch = Card && Card.watch && Card.watch.webSocket;\n    const wsHandler = typeof wsWatch === 'function' ? wsWatch : (wsWatch && wsWatch.handler);\n    const store = root.$store;\n    const storeState = () => (store && store.state) || {};\n\n    // ---- registro id -> instância do Card, mantido pelo próprio ciclo de vida do Card\n    const instCache = new Map();\n    if (Card) {\n      patchCardOptions(root, Card, (o) => {\n        addHook(o, 'mounted', function () {\n          const c = this.$props && this.$props.card;\n          if (c && c.id != null) instCache.set(c.id, this.$);\n        }, true);\n        addHook(o, 'unmounted', function () {\n          const c = this.$props && this.$props.card;\n          if (c && instCache.get(c.id) === this.$) instCache.delete(c.id);\n        }, false);\n      });\n    }\n    function rebuildInstCache() {\n      instCache.clear();\n      stats.instRebuilds++;\n      walkTree(root.$.subTree, (inst) => {\n        if (inst.type === Card) {\n          const c = inst.props && inst.props.card;\n          if (c && c.id != null) instCache.set(c.id, inst);\n          return 'skip';\n        }\n      });\n    }\n    function findInst(id) {\n      const inst = instCache.get(id);\n      if (inst && !inst.isUnmounted && inst.props && inst.props.card && inst.props.card.id === id) return inst;\n      if (inst) instCache.delete(id);\n      return null;\n    }\n    rebuildInstCache(); // cards que já existiam antes do patch\n\n    // ---- modo encaminhar: o Card só sincroniza a caixinha (selectCheckbox) com o\n    //      store no hook updated(). O site original redesenhava todos os cards a\n    //      cada evento, e isso mantinha as caixinhas certas por tabela. Aqui,\n    //      \"Selecionar todos\" e \"limpar\" forçam essa sincronização explicitamente.\n    if (store && typeof store.subscribe === 'function') {\n      store.subscribe((m) => {\n        if (!m || (m.type !== 'selectAll' && m.type !== 'clear' && m.type !== 'setCanForward')) return;\n        stats.forwardSyncs++;\n        walkTree(root.$.subTree, (inst) => {\n          if (inst.type === Card) { try { inst.proxy.$forceUpdate(); } catch (_) { /* ignore */ } return 'skip'; }\n        });\n      });\n    } else {\n      log('store do Vuex não encontrado; sincronização do modo encaminhar indisponível');\n    }\n\n    function shouldRemove(e) {\n      for (let i = 0; i < removers.length; i++) {\n        const fn = root[removers[i]];\n        if (typeof fn === 'function' && fn(e)) return true;\n      }\n      return false;\n    }\n\n    // ---- teto da lista\n    //  - só com ordenação decrescente por data (o fim da lista são os chats mais antigos);\n    //  - nunca no modo encaminhar, nunca onde você está rolando;\n    //  - protege o chat aberto e os marcados;\n    //  - depois do corte, a próxima rolagem busca a página do servidor que começa no corte.\n    let pageBumpDelta = 0; // quantas páginas o teto avançou além da rolagem real do usuário\n    function capList() {\n      const cards = root.cards;\n      const rawArr = (cards && cards.__v_raw) || cards;\n      if (!rawArr) return;\n      if (rawArr.length > stats.maxSeenCards) stats.maxSeenCards = rawArr.length;\n      if (!(CFG.maxCards > 0)) return;\n      const page = Math.max(0, root.page | 0);\n      const limit = Math.max(CFG.maxCards, (page + 1) * CFG.pageSize);\n      if (rawArr.length <= limit + CFG.pageSize) return; // folga: não apara a cada lote\n      const ds = String((root.fields && root.fields.dateSearch) || '');\n      if (ds && (ds[0] !== '-' || ds.indexOf('new_messages') >= 0)) { stats.trimSkipped++; return; }\n      const st = storeState();\n      if (st.canForward) { stats.trimSkipped++; return; }\n      const wrap = document.querySelector('#cg-chatlist .list__cards-wrapper');\n      if (wrap && wrap.scrollTop + wrap.clientHeight > (limit - 20) * 68) { stats.trimSkipped++; return; }\n      const protect = new Set();\n      if (root.idSelected) protect.add(String(root.idSelected));\n      if (st.chat_ids && st.chat_ids.length) for (let i = 0; i < st.chat_ids.length; i++) protect.add(String(st.chat_ids[i]));\n      const keepTail = [];\n      for (let i = limit; i < rawArr.length; i++) if (protect.has(String(rawArr[i].id))) keepTail.push(rawArr[i]);\n      const removedCount = rawArr.length - limit - keepTail.length;\n      cards.splice(limit, rawArr.length - limit, ...keepTail); // in-place: não dispara o watcher \"cards\" do site\n      stats.trimmed += removedCount;\n      const coveredPage = Math.ceil(limit / CFG.pageSize) - 1;\n      if (page < coveredPage) {\n        pageBumpDelta += coveredPage - page;\n        root.page = coveredPage;\n        stats.pageBumps++;\n      }\n      if (root.hiddenObserver === false) root.hiddenObserver = true; // reativa a paginação por rolagem\n    }\n\n    // Quando um filtro recarrega a lista do zero, desconta da página o avanço feito\n    // pelo teto, deixando o número que o site teria só com a rolagem do usuário.\n    safe('patchFetchCardData', () => {\n      const origFetch = root.fetchCardData;\n      if (typeof origFetch !== 'function' || origFetch.__cgTurbo) return;\n      const f = function () {\n        if (pageBumpDelta) {\n          root.page = Math.max(0, (root.page | 0) - pageBumpDelta);\n          pageBumpDelta = 0;\n        }\n        return origFetch.apply(this, arguments);\n      };\n      f.__cgTurbo = true;\n      try { root.$.ctx.fetchCardData = f; } catch (_) { /* ignore */ }\n      try { root.fetchCardData = f; } catch (_) { /* ignore */ }\n    });\n\n    // Aplica um lote inteiro de eventos de uma vez:\n    //  - sem o \"this.webSocketInput = e\" do original, que trocava uma prop de TODOS\n    //    os cards e disparava centenas de watchers deep + re-renders por evento;\n    //  - reordena a lista uma vez por lote;\n    //  - atualiza o status online só dos cards afetados.\n    function applyBatch(items) {\n      if (!canReplicate) {\n        for (let i = 0; i < items.length; i++) {\n          try { bound(items[i]); } catch (_) { stats.badEvents++; }\n        }\n        capList();\n        return;\n      }\n      const cards = root.cards;\n      const rawArr = cards.__v_raw || cards;\n      const index = new Map();\n      for (let i = 0; i < rawArr.length; i++) index.set(rawArr[i].id, i);\n      const removed = new Set();\n      const touched = [];\n      for (let i = 0; i < items.length; i++) {\n        const e = items[i];\n        try {\n          if (shouldRemove(e)) { if (index.has(e.id)) removed.add(e.id); continue; }\n          const n = index.get(e.id);\n          if (n !== undefined) { cards[n] = e; touched.push(e); }\n          else { index.set(e.id, rawArr.length); cards.push(e); }\n        } catch (_) { stats.badEvents++; } // evento malformado: descarta só ele, como o site faria\n      }\n      if (removed.size) root.cards = root.cards.filter((c) => !removed.has(c.id));\n      root.orderRefresh();\n      safe('capList', capList);\n      if (wsHandler && touched.length) {\n        let missing = false;\n        for (let i = 0; i < touched.length; i++) if (!findInst(touched[i].id)) { missing = true; break; }\n        if (missing) rebuildInstCache();\n        for (let i = 0; i < touched.length; i++) {\n          const inst = findInst(touched[i].id);\n          if (inst) { try { wsHandler.call(inst.proxy, touched[i]); } catch (_) { /* ignore */ } }\n        }\n      }\n    }\n\n    // ---- fila + agendador adaptativo (em uso / inativo / aba oculta)\n    const queue = new Map();\n    let timer = 0, timerDelay = 0, timerAt = 0;\n    let lastInput = Date.now();\n\n    function mode() {\n      if (CFG.hiddenBatchMs > 0 && document.hidden) return 'hidden';\n      if (CFG.idleBatchMs > 0 && Date.now() - lastInput > CFG.idleAfterMs) return 'idle';\n      return 'active';\n    }\n    function delayFor(m) {\n      return m === 'hidden' ? CFG.hiddenBatchMs : m === 'idle' ? CFG.idleBatchMs : CFG.batchMs;\n    }\n    function flush() {\n      timer = 0;\n      if (!queue.size) return;\n      const m = mode();\n      const items = Array.from(queue.values());\n      queue.clear();\n      stats.flushes++;\n      stats.flushByMode[m] = (stats.flushByMode[m] || 0) + 1;\n      const t0 = performance.now();\n      try { applyBatch(items); stats.applied += items.length; }\n      catch (err) {\n        // erro estrutural (ordenação/lista): cai para o caminho original, item a item\n        if (stats.errors.length < 50) stats.errors.push('lote: ' + (err && err.message));\n        console.warn(TAG, 'falha ao aplicar lote; usando updateCard original', err);\n        for (let i = 0; i < items.length; i++) { try { bound(items[i]); } catch (_) { /* ignore */ } }\n      }\n      stats.flushMs += performance.now() - t0;\n    }\n    function schedule() {\n      const m = mode();\n      stats.sched = m;\n      const d = delayFor(m);\n      if (timer) {\n        if (d >= timerDelay) return;\n        clearTimeout(timer);\n        timer = setTimeout(flush, Math.max(0, timerAt + d - Date.now()));\n        timerDelay = d;\n        return;\n      }\n      timerAt = Date.now(); timerDelay = d;\n      timer = setTimeout(flush, d);\n    }\n    function flushNow() {\n      if (timer) { clearTimeout(timer); timer = 0; }\n      flush();\n    }\n\n    const wrapper = function (e) {\n      stats.events++;\n      if (!e || e.id == null) return bound(e);\n      if (!queue.has(e.id) && queue.size >= CFG.maxQueue) { queue.delete(queue.keys().next().value); stats.dropped++; }\n      queue.set(e.id, e);\n      schedule();\n    };\n    wrapper.__cgTurbo = true;\n\n    // Ao voltar para a aba: se o Pusher ficou \"disconnected\" e o próprio site não\n    // o recuperou em 10 s, reconecta. Nunca mexe em \"unavailable\"/\"failed\", que o\n    // pusher-js e o site tratam sozinhos (inclusive a espera de 30 s do erro 4004).\n    let pusherCheck = 0;\n    function checkPusher() {\n      clearTimeout(pusherCheck);\n      pusherCheck = setTimeout(() => {\n        try {\n          const p = window.pusher || (window.Pusher && window.Pusher.instances && window.Pusher.instances[0]);\n          if (!p || !p.connection || p.connection.state !== 'disconnected') return;\n          stats.reconnects++;\n          log('Pusher continuava desconectado 10 s depois de voltar para a aba; reconectando');\n          p.connect();\n        } catch (_) { /* ignore */ }\n      }, 10000);\n    }\n\n    let hiddenSince = document.hidden ? Date.now() : 0;\n    document.addEventListener('visibilitychange', () => {\n      safe('visibilitychange', () => {\n        if (document.hidden) { hiddenSince = Date.now(); stats.sched = 'hidden'; return; }\n        const away = hiddenSince ? Date.now() - hiddenSince : 0;\n        hiddenSince = 0; lastInput = Date.now(); stats.sched = 'active';\n        if (queue.size) { log('aba visível após ' + Math.round(away / 1000) + ' s; aplicando ' + queue.size + ' atualizações'); flushNow(); }\n        checkPusher();\n      });\n    });\n\n    if (CFG.idleBatchMs > 0) {\n      const onInput = () => {\n        const wasIdle = Date.now() - lastInput > CFG.idleAfterMs;\n        lastInput = Date.now();\n        if (wasIdle && timer) schedule();\n      };\n      ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach((ev) =>\n        window.addEventListener(ev, onInput, { passive: true, capture: true }));\n    }\n\n    try { root.$.ctx.updateCard = wrapper; } catch (_) { /* ignore */ }\n    try { root.updateCard = wrapper; } catch (_) { /* ignore */ }\n    if (root.updateCard !== wrapper) { log('não consegui substituir updateCard'); stats.mode = 'failed'; return; }\n\n    api.flushNow = flushNow;\n    api.queueSize = () => queue.size;\n    log('lista otimizada (' + stats.mode + '; lote ' + CFG.batchMs + ' ms em uso, ' + CFG.idleBatchMs + ' ms inativo, ' +\n      CFG.hiddenBatchMs + ' ms oculta; teto ' + (CFG.maxCards || 'desligado') + ' cards)');\n  }\n\n  let rootPatched = false;\n  function onRoot(root) {\n    if (rootPatched || !root || !root.$ || !root.$options) return;\n    rootPatched = true;\n    safe('patchDateCalc', () => patchDateCalc(root));\n    safe('patchIndexChurn', () => patchIndexChurn(root));\n    safe('patchUpdateCard', () => patchUpdateCard(root));\n  }\n\n  // Captura o momento exato em que o app faz \"window.testeVueJS = this\" (mounted)\n  safe('hookRoot', () => {\n    const existing = window.testeVueJS;\n    if (existing) { onRoot(existing); return; }\n    let value;\n    try {\n      Object.defineProperty(window, 'testeVueJS', {\n        configurable: true,\n        enumerable: true,\n        get() { return value; },\n        set(v) { value = v; safe('onRoot', () => onRoot(v)); },\n      });\n    } catch (_) {\n      const t0 = Date.now();\n      (function poll() {\n        if (window.testeVueJS) return onRoot(window.testeVueJS);\n        if (Date.now() - t0 < 120000) setTimeout(poll, 250);\n      })();\n    }\n  });\n\n  if (CFG.log) {\n    setInterval(() => {\n      if (stats.events) {\n        log('eventos=' + stats.events + ' lotes=' + stats.flushes + ' média=' + (stats.flushes ? (stats.flushMs / stats.flushes).toFixed(1) : 0) +\n          'ms aparados=' + stats.trimmed + ' modo=' + stats.sched + ' bloqueados=' + stats.blocked.length);\n      }\n    }, 300000);\n  }\n\n  log('v' + VERSION + ' ativo em ' + location.pathname + (stats.prodMode === 'on' ? ' (Vue em modo produção)' : ''));\n})();\n";
+
+  function lerLocal(chave) {
+    try { return localStorage.getItem(chave); } catch (e) { return null; }
   }
-  if (window.__cgTurbo) {
-    console.warn('[CG-Turbo] outra cópia ou versão do ChatGuru Turbo já está ativa. Desative a antiga no Tampermonkey.');
-    return;
+  function gravarLocal(chave, valor) {
+    try { localStorage.setItem(chave, valor); return true; } catch (e) { return false; }
   }
-
-  const VERSION = '2.1.3';
-  const TAG = '[CG-Turbo]';
-
-  // ============================ CONFIGURAÇÃO ============================
-  // Para mudar sem editar o arquivo, no console do ChatGuru (F12):
-  //   __cgTurbo.setConfig({ maxCards: 500 })   e recarregue a página.
-  //   __cgTurbo.resetConfig()                  volta aos padrões abaixo.
-  const DEFAULTS = {
-    blockTrackers: true,      // Clarity, Google Tag Manager/Analytics/Ads, Facebook, LinkedIn, HubSpot, Beamer, Userflow
-    keepSupportChat: false,   // true = mantém o chat de suporte do HubSpot
-    prodMode: true,           // Vue da lista em modo produção (o site publica o Vue em modo desenvolvimento)
-    fixUpdateCard: true,      // não re-renderiza todos os cards a cada evento; só os afetados
-    skipIndexChurn: true,     // card que só mudou de posição na lista não é redesenhado
-    batchMs: 1000,            // em uso: aplica os eventos da lista no máximo 1x por segundo
-    idleBatchMs: 3000,        // sem mexer no mouse/teclado há idleAfterMs: 1x a cada 3 s (0 = igual a batchMs)
-    idleAfterMs: 120000,      // tempo sem interação para contar como inativo
-    hiddenBatchMs: 30000,     // aba oculta: 1x a cada 30 s, e na hora em que você volta (0 = igual a batchMs)
-    maxQueue: 5000,           // teto da fila de eventos pendentes (mínimo 500)
-    maxCards: 300,            // teto da lista de chats (0 = sem teto; mínimo 100). Cresce quando você rola a lista
-    pageSize: 100,            // chats por página no servidor do ChatGuru
-    memoDates: true,          // cacheia o cálculo "há X minutos" por minuto
-    lazyCards: true,          // cards fora da tela não são desenhados
-    lazyImages: true,         // avatares da lista só carregam quando aparecem
-    debounceResizeMs: 150,    // redimensionar a janela recalcula o layout 1x em vez de dezenas (0 = desliga)
-    fixScroll: true,          // a página e o contêiner das colunas não rolam no lugar da lista
-    log: true,
-  };
-  // limites aceitos para os números (valores fora são corrigidos)
-  const RANGES = {
-    batchMs: [0, 60000], idleBatchMs: [0, 600000], idleAfterMs: [5000, 3600000], hiddenBatchMs: [0, 600000],
-    maxQueue: [500, 100000], maxCards: [0, 20000], pageSize: [10, 1000], debounceResizeMs: [0, 2000],
-  };
-  // ======================================================================
-
-  const CFG_KEY = 'cgTurbo.cfg';
-  function normalize(k, v) {
-    if (!Object.prototype.hasOwnProperty.call(DEFAULTS, k)) return { ok: false, why: 'opção desconhecida' };
-    const d = DEFAULTS[k];
-    if (typeof d === 'boolean') {
-      if (typeof v !== 'boolean') return { ok: false, why: 'use true ou false' };
-      return { ok: true, v };
-    }
-    const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-    if (typeof n !== 'number' || !isFinite(n)) return { ok: false, why: 'use um número' };
-    let x = Math.floor(n);
-    const r = RANGES[k];
-    if (r) x = Math.min(r[1], Math.max(r[0], x));
-    if (k === 'maxCards' && x > 0 && x < 100) x = 100;
-    return { ok: true, v: x };
+  function apagarLocal(chave) {
+    try { localStorage.removeItem(chave); } catch (e) { /* sem storage */ }
   }
 
-  const CFG = Object.assign({}, DEFAULTS);
-  try {
-    const saved = JSON.parse(localStorage.getItem(CFG_KEY) || 'null');
-    if (saved && typeof saved === 'object') {
-      for (const k of Object.keys(saved)) {
-        const r = normalize(k, saved[k]);
-        if (r.ok) CFG[k] = r.v;
-      }
-    }
-  } catch (_) { /* localStorage indisponível: usa os padrões */ }
-
-  const log = (...a) => { if (CFG.log) console.info(TAG, ...a); };
-  const stats = {
-    version: VERSION, mode: '', prodMode: 'off', blocked: [], errors: [],
-    events: 0, flushes: 0, applied: 0, badEvents: 0, flushMs: 0, flushByMode: {}, sched: 'active',
-    dropped: 0, trimmed: 0, trimSkipped: 0, maxSeenCards: 0, pageBumps: 0, reconnects: 0,
-    dateHits: 0, dateMiss: 0, lazyImgs: 0, resizesHeld: 0, resizesFired: 0,
-    instRebuilds: 0, indexFixed: 0, forwardSyncs: 0, scrollFixes: 0, scrollContained: 0,
-  };
-  const api = {
-    CFG, stats,
-    setConfig(obj) {
-      if (!obj || typeof obj !== 'object') { console.warn(TAG, 'use __cgTurbo.setConfig({ opção: valor })'); return; }
-      let cur = {};
-      try { cur = JSON.parse(localStorage.getItem(CFG_KEY) || '{}') || {}; } catch (_) { /* ignore */ }
-      const applied = {};
-      for (const k of Object.keys(obj)) {
-        const r = normalize(k, obj[k]);
-        if (!r.ok) { console.warn(TAG, 'ignorado "' + k + '": ' + r.why); continue; }
-        if (r.v !== obj[k]) console.warn(TAG, '"' + k + '" ajustado para ' + r.v);
-        cur[k] = r.v; applied[k] = r.v;
-      }
-      try {
-        localStorage.setItem(CFG_KEY, JSON.stringify(cur));
-        console.info(TAG, 'configuração salva:', applied, '— recarregue a página para aplicar');
-      } catch (e) { console.warn(TAG, 'não consegui salvar a configuração', e); }
-    },
-    resetConfig() {
-      try { localStorage.removeItem(CFG_KEY); console.info(TAG, 'configuração padrão restaurada; recarregue a página'); } catch (_) { /* ignore */ }
-    },
-    dump() {
-      const s = Object.assign({}, stats, {
-        blocked: stats.blocked.length, errors: stats.errors.join(', ') || '-',
-        flushByMode: JSON.stringify(stats.flushByMode),
-        avgFlushMs: stats.flushes ? +(stats.flushMs / stats.flushes).toFixed(1) : 0,
-      });
-      console.table(s);
-      return s;
-    },
-  };
-  window.__cgTurbo = api;
-
-  // Cada otimização roda isolada: se uma falhar, as outras continuam.
-  function safe(name, fn) {
-    try { return fn(); } catch (e) { stats.errors.push(name); console.warn(TAG, name + ' falhou', e); }
+  // Tamanho + soma: basta para reconhecer "a mesma versão que falhou"
+  function assinatura(codigo) {
+    let h = 5381;
+    for (let i = 0; i < codigo.length; i++) h = ((h << 5) + h + codigo.charCodeAt(i)) | 0;
+    return `${codigo.length}:${h >>> 0}`;
   }
 
-  // executa cb assim que <head> existir (document-start pode rodar antes do <html>)
-  function whenHead(cb) {
-    if (document.head) { cb(); return; }
-    const mo = new MutationObserver(() => { if (document.head) { mo.disconnect(); cb(); } });
-    mo.observe(document, { childList: true, subtree: true });
+  // Só lê o código, sem rodar: erro de sintaxe aparece aqui, antes de a versão ser guardada
+  function sintaxeConfere(codigo) {
+    try { new Function(codigo); return true; } catch (e) { return !(e instanceof SyntaxError); }
   }
 
-  // Se o Tampermonkey injetar tarde (depois do app já rodar), algumas coisas não se aplicam.
-  const LATE = document.readyState !== 'loading' || !!window.CGChatList || !!window.testeVueJS;
-
-  // ---------------------------------------------------------------------
-  // 1. Vue em modo produção
-  //    O bundle da lista (app.chatlist.js) foi compilado com os "process.env"
-  //    trocados por objetos vazios ({}), então todo teste NODE_ENV!=="production"
-  //    é verdadeiro: validação de props, avisos e proxies extras a cada render.
-  //    Uma propriedade NODE_ENV="production" não enumerável em Object.prototype
-  //    faz esses objetos vazios herdarem o valor certo. Medido: DOM idêntico,
-  //    re-render da lista ~35% mais barato.
-  // ---------------------------------------------------------------------
-  safe('prodMode', () => {
-    if (!CFG.prodMode) return;
-    if (LATE) { stats.prodMode = 'skipped-late'; return; } // trocar de modo com o app rodando não é seguro
-    if (Object.prototype.hasOwnProperty.call(Object.prototype, 'NODE_ENV')) return;
-    Object.defineProperty(Object.prototype, 'NODE_ENV', {
-      value: 'production', writable: true, configurable: true, enumerable: false,
-    });
-    stats.prodMode = 'on';
-  });
-
-  // ---------------------------------------------------------------------
-  // 2. Bloqueio de scripts de terceiros (rastreadores e widgets)
-  // ---------------------------------------------------------------------
-  const BLOCK = [];
-  if (CFG.blockTrackers) {
-    BLOCK.push(
-      /clarity\.ms/i,
-      /googletagmanager\.com/i,
-      /google-analytics\.com/i,
-      /googleadservices\.com|doubleclick\.net|googlesyndication\.com/i,
-      /connect\.facebook\.net|facebook\.com\/tr/i,
-      /licdn\.com|ads\.linkedin\.com/i,
-      /hs-analytics\.net|hs-banner\.com|hubspotfeedback\.com|hsadspixel\.net|hscollectedforms\.net|hsforms\.net/i,
-      /getbeamer\.com/i,
-      /userflow\.com/i
-    );
-    if (!CFG.keepSupportChat) BLOCK.push(/hs-scripts\.com|usemessages\.com|hubspot\.com/i);
-  }
-  const isBlocked = (url) => !!url && BLOCK.some((re) => re.test(String(url)));
-
-  function neutralize(el, url) {
+  async function baixar() {
+    const ctl = new AbortController();
+    const prazo = setTimeout(() => ctl.abort(), 5000);
     try {
-      el.type = 'text/blocked';
-      el.removeAttribute('src');
-      el.setAttribute('data-cg-blocked', String(url).slice(0, 120));
-    } catch (_) { /* ignore */ }
-    if (stats.blocked.length < 200) stats.blocked.push(String(url).slice(0, 90));
-  }
-
-  if (BLOCK.length) {
-    // (a) scripts criados por JS (GTM, Clarity, HubSpot, Userflow...)
-    safe('bloqueio:src', () => {
-      const srcDesc = Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype, 'src');
-      if (srcDesc && srcDesc.set) {
-        Object.defineProperty(HTMLScriptElement.prototype, 'src', {
-          configurable: true,
-          enumerable: srcDesc.enumerable,
-          get() { return srcDesc.get.call(this); },
-          set(v) { if (isBlocked(v)) { neutralize(this, v); return; } srcDesc.set.call(this, v); },
-        });
-      }
-      const origSetAttribute = Element.prototype.setAttribute;
-      Element.prototype.setAttribute = function (name, value) {
-        if (this instanceof HTMLScriptElement && String(name).toLowerCase() === 'src' && isBlocked(value)) {
-          neutralize(this, value);
-          return;
-        }
-        return origSetAttribute.call(this, name, value);
-      };
-    });
-
-    // (b) scripts/iframes/links que vêm no HTML: remove antes de executar.
-    //     Durante a carga observa o documento inteiro; depois do "load" passa a
-    //     olhar só os filhos diretos de <head> e <body>, que é onde os scripts
-    //     injetados por JS aparecem. Assim a lista de chats, que muda o tempo
-    //     todo, não gera trabalho para este observador.
-    safe('bloqueio:observer', () => {
-      const scan = (records) => {
-        for (const r of records) {
-          for (const n of r.addedNodes) {
-            if (n.nodeType !== 1) continue;
-            const tag = n.tagName;
-            if (tag === 'SCRIPT') {
-              const u = n.getAttribute('src');
-              if (isBlocked(u)) { neutralize(n, u); n.remove(); }
-            } else if (tag === 'IFRAME' && isBlocked(n.getAttribute('src'))) {
-              n.remove();
-            } else if (tag === 'LINK' && isBlocked(n.getAttribute('href'))) {
-              n.remove();
-            }
-          }
-        }
-      };
-      const blockObserver = new MutationObserver(scan);
-      const downgrade = () => safe('bloqueio:downgrade', () => {
-        scan(blockObserver.takeRecords());
-        blockObserver.disconnect();
-        if (document.head) blockObserver.observe(document.head, { childList: true });
-        if (document.body) blockObserver.observe(document.body, { childList: true });
-      });
-      if (document.readyState === 'complete') { downgrade(); return; }
-      blockObserver.observe(document, { childList: true, subtree: true });
-      window.addEventListener('load', downgrade, { once: true });
-    });
-
-    // (c) Firefox executa scripts do HTML mesmo removidos; este evento só existe lá
-    safe('bloqueio:firefox', () => {
-      document.addEventListener('beforescriptexecute', (e) => {
-        const s = e.target;
-        const u = s && (s.getAttribute('src') || s.getAttribute('data-cg-blocked'));
-        if (u && isBlocked(u)) { e.preventDefault(); e.stopPropagation(); }
-      }, true);
-    });
-
-    // (d) globais inertes para os snippets inline do site não quebrarem
-    safe('bloqueio:stubs', () => {
-      const noop = function () {};
-      const chain = () => { const f = function () { return f; }; return f; };
-      const stubs = {
-        userflow: new Proxy({}, { get: (t, k) => (k === 'then' || typeof k === 'symbol' ? undefined : () => Promise.resolve()) }),
-        Beamer: { init: noop, update: noop, show: noop, hide: noop, destroy: noop, forceButtonUpdate: noop, setNotificationHandler: noop },
-        lintrk: chain(),
-      };
-      if (!CFG.keepSupportChat) {
-        stubs.HubSpotConversations = {
-          widget: { load: noop, open: noop, close: noop, remove: noop, refresh: noop, status: () => ({ loaded: false }) },
-          on: noop, off: noop, clear: noop, resetAndReloadWidget: noop,
-        };
-      }
-      for (const k of Object.keys(stubs)) {
-        try { if (!(k in window)) window[k] = stubs[k]; } catch (_) { /* ignore */ }
-      }
-    });
-  }
-
-  // ---------------------------------------------------------------------
-  // 3. CSS: cards fora da tela não são desenhados
-  // ---------------------------------------------------------------------
-  if (CFG.lazyCards) {
-    safe('css', () => whenHead(() => {
-      const style = document.createElement('style');
-      style.id = 'cg-turbo-css';
-      style.textContent = '#cg-chatlist .cg__card-container{content-visibility:auto;contain-intrinsic-size:auto 68px;}';
-      document.head.appendChild(style);
-    }));
-  }
-
-  // ---------------------------------------------------------------------
-  // 4. Avatares da lista com loading=lazy (observa só a lista, não a página)
-  // ---------------------------------------------------------------------
-  if (CFG.lazyImages) {
-    safe('lazyImages', () => {
-      const lazify = (img) => {
-        if (!img.hasAttribute('loading')) { img.setAttribute('loading', 'lazy'); img.setAttribute('decoding', 'async'); stats.lazyImgs++; }
-      };
-      const attach = (list) => {
-        const imgs = list.getElementsByTagName('img');
-        for (let i = 0; i < imgs.length; i++) lazify(imgs[i]);
-        new MutationObserver((records) => {
-          for (const r of records) {
-            for (const n of r.addedNodes) {
-              if (n.nodeType !== 1) continue;
-              if (n.tagName === 'IMG') { lazify(n); continue; }
-              if (n.firstElementChild) {
-                const inner = n.getElementsByTagName('img');
-                for (let i = 0; i < inner.length; i++) lazify(inner[i]);
-              }
-            }
-          }
-        }).observe(list, { childList: true, subtree: true });
-      };
-      const found = document.getElementById('cg-chatlist');
-      if (found) { attach(found); return; }
-      if (document.readyState === 'complete') return; // página sem lista de chats
-      const boot = new MutationObserver(() => {
-        const el = document.getElementById('cg-chatlist');
-        if (el) { boot.disconnect(); attach(el); }
-      });
-      boot.observe(document, { childList: true, subtree: true });
-      window.addEventListener('load', () => { if (!document.getElementById('cg-chatlist')) boot.disconnect(); }, { once: true });
-    });
-  }
-
-  // ---------------------------------------------------------------------
-  // 5. Resize: o app chama fix_sizes() (layout forçado + popover em centenas de
-  //    elementos) a CADA evento de resize. Segura os eventos e repassa 1 só
-  //    quando a janela para de mudar de tamanho.
-  // ---------------------------------------------------------------------
-  if (CFG.debounceResizeMs > 0) {
-    safe('resize', () => {
-      const FLAG = '__cgTurboResize';
-      let pending = 0;
-      window.addEventListener('resize', function (e) {
-        if (e[FLAG]) return;
-        e.stopImmediatePropagation();
-        stats.resizesHeld++;
-        clearTimeout(pending);
-        pending = setTimeout(() => {
-          const ev = new Event('resize');
-          ev[FLAG] = true;
-          stats.resizesFired++;
-          window.dispatchEvent(ev);
-        }, CFG.debounceResizeMs);
-      }, true);
-    });
-  }
-
-  // ---------------------------------------------------------------------
-  // 5b. Rolagem no contêiner errado
-  //    A tela de chats cabe na janela (o app calcula as alturas), mas às vezes a
-  //    página inteira ou o contêiner das três colunas fica rolado: o topo dos
-  //    filtros some e sobra uma faixa vazia embaixo da conversa.
-  //    (a) a lista/conversa que chega ao fim não repassa a rolagem para a página.
-  //        Só o rolador mais externo de cada coluna recebe overscroll-behavior:
-  //        contain. Aplicado em todos os elementos (1.1), qualquer coisa que rola
-  //        dentro de uma mensagem (conteúdo largo, caixinha com rolagem, 1 px de
-  //        sobra) segurava a roda e a conversa não andava;
-  //    (b) se a página ou um contêiner overflow:hidden acima da lista rolar
-  //        mesmo assim, volta para 0.
-  // ---------------------------------------------------------------------
-  if (CFG.fixScroll) {
-    const CONTAIN = 'data-cg-contain';
-    safe('scroll:css', () => whenHead(() => {
-      const style = document.createElement('style');
-      style.id = 'cg-turbo-scroll-css';
-      style.textContent = 'html:has(#cg-chatlist) [' + CONTAIN + ']{overscroll-behavior:contain;}';
-      document.head.appendChild(style);
-    }));
-    safe('scroll:contain', () => {
-      const canScroll = (o) => o === 'auto' || o === 'scroll' || o === 'overlay';
-      const cache = new WeakMap(); // elemento -> overflow auto/scroll?
-      const isScroller = (el) => {
-        let v = cache.get(el);
-        if (v === undefined) {
-          const st = getComputedStyle(el);
-          v = canScroll(st.overflowY) || canScroll(st.overflowX);
-          cache.set(el, v);
-        }
-        return v;
-      };
-      // Sobe do alvo até o contêiner que abraça a lista (ou o body) e marca o
-      // último rolador do caminho: a coluna. Os de dentro continuam repassando
-      // a rolagem para ela.
-      const mark = (e) => {
-        const list = document.getElementById('cg-chatlist');
-        if (!list) return;
-        let top = null;
-        for (let el = e.target; el && el.nodeType === 1 && el !== document.body && el !== document.documentElement; el = el.parentElement) {
-          if (el.hasAttribute(CONTAIN)) return;
-          if (el.contains(list)) break;
-          if (isScroller(el)) top = el;
-        }
-        if (!top) return;
-        top.setAttribute(CONTAIN, '');
-        stats.scrollContained++;
-      };
-      ['wheel', 'touchstart', 'pointerdown'].forEach((ev) =>
-        window.addEventListener(ev, (e) => safe('scroll:mark', () => mark(e)), { capture: true, passive: true }));
-    });
-    safe('scroll:guard', () => {
-      let cacheList = null;
-      let cache = new WeakMap(); // elemento -> deve ficar sem rolagem?
-      const isLayoutClip = (el, list) => {
-        if (cacheList !== list) { cacheList = list; cache = new WeakMap(); }
-        let v = cache.get(el);
-        if (v === undefined) {
-          const st = getComputedStyle(el);
-          const clip = (o) => o === 'hidden' || o === 'clip';
-          v = el.contains(list) && (clip(st.overflowY) || clip(st.overflowX));
-          cache.set(el, v);
-        }
-        return v;
-      };
-      let pending = null;
-      const reset = (el) => {
-        if (pending && pending.indexOf(el) >= 0) return;
-        if (!pending) {
-          pending = [];
-          requestAnimationFrame(() => {
-            const els = pending; pending = null;
-            for (const x of els) {
-              if (!x.scrollTop && !x.scrollLeft) continue;
-              x.scrollTop = 0; x.scrollLeft = 0;
-              if (!stats.scrollFixes) log('rolagem fora do lugar corrigida em', x);
-              stats.scrollFixes++;
-            }
-          });
-        }
-        pending.push(el);
-      };
-      document.addEventListener('scroll', (e) => {
-        const list = document.getElementById('cg-chatlist');
-        if (!list) return; // outras telas do ChatGuru rolam a página normalmente
-        const t = e.target;
-        if (t === document || t === document.documentElement || t === document.body) {
-          reset(document.scrollingElement || document.documentElement);
-          if (document.body) reset(document.body);
-        } else if (t && t.nodeType === 1 && isLayoutClip(t, list)) {
-          reset(t);
-        }
-      }, { capture: true, passive: true });
-    });
-  }
-
-  // ---------------------------------------------------------------------
-  // 6. Patches no app Vue da lista de chats (window.testeVueJS)
-  // ---------------------------------------------------------------------
-  // Percorre a árvore de componentes. fn(inst) pode devolver true (parar) ou 'skip' (não descer).
-  function walkTree(vnode, fn, depth) {
-    depth = depth || 0;
-    if (!vnode || depth > 40) return;
-    if (vnode.component) {
-      const r = fn(vnode.component);
-      if (r === true) return true;
-      if (r !== 'skip' && walkTree(vnode.component.subTree, fn, depth + 1) === true) return true;
+      const r = await fetch(URL, { cache: 'no-store', credentials: 'omit', signal: ctl.signal });
+      if (r.ok) return await r.text();
+      console.warn(`[gl] ${NOME}: o servidor respondeu HTTP ${r.status}`);
+    } catch (e) {
+      console.warn(`[gl] ${NOME}: não baixei o código do servidor`, e);
+    } finally {
+      clearTimeout(prazo);
     }
-    const ch = vnode.children;
-    if (Array.isArray(ch)) {
-      for (let i = 0; i < ch.length; i++) {
-        const c = ch[i];
-        if (c && typeof c === 'object' && walkTree(c, fn, depth + 1) === true) return true;
-      }
-    }
+    return null;
   }
 
-  function getCardDef(root) {
-    return root.$options && root.$options.components && root.$options.components.Card;
+  // eval indireto: roda no escopo global da página, como o script instalado rodava
+  function rodar(codigo, origem) {
+    (0, eval)(`${codigo}\n//# sourceURL=gl-${NOME}.js`);
+    console.log(`[gl] ${NOME}: rodando o código ${origem}`);
   }
 
-  // Aplica fn nas opções do Card e na cópia mesclada que o Vue guarda em cache (se houver).
-  function patchCardOptions(root, Card, fn) {
-    fn(Card);
-    try {
-      const merged = root.$.appContext.optionsCache.get(Card);
-      if (merged && merged !== Card) fn(merged);
-    } catch (_) { /* ignore */ }
-  }
-
-  // Acrescenta um hook de ciclo de vida às opções do Card sem perder o original.
-  function addHook(opts, name, fn, after) {
-    const cur = opts[name];
-    if (Array.isArray(cur)) { if (after) cur.push(fn); else cur.unshift(fn); return; }
-    if (typeof cur === 'function') {
-      opts[name] = after
-        ? function () { const r = cur.apply(this, arguments); try { fn.call(this); } catch (_) { /* ignore */ } return r; }
-        : function () { try { fn.call(this); } catch (_) { /* ignore */ } return cur.apply(this, arguments); };
+  // Este carregador roda antes de a página existir: o aviso espera o <body>
+  function avisar(texto) {
+    if (!document.body) {
+      document.addEventListener('DOMContentLoaded', () => avisar(texto), { once: true });
       return;
     }
-    opts[name] = fn;
-  }
-
-  function patchDateCalc(root) {
-    if (!CFG.memoDates) return;
-    const Card = getCardDef(root);
-    if (!Card || !Card.methods || typeof Card.methods.dateCalc !== 'function') { log('Card.dateCalc não encontrado; cache de datas desativado'); return; }
-    const orig = Card.methods.dateCalc;
-    if (orig.__cgTurbo) return;
-    const cache = new Map();
-    let bucket = -1;
-    const memo = function (date, tz) {
-      const b = Math.floor(Date.now() / 60000);
-      if (b !== bucket) { cache.clear(); bucket = b; }
-      const key = date + '|' + tz;
-      const hit = cache.get(key);
-      if (hit) { stats.dateHits++; this.hours = hit.h; return hit.v; }
-      stats.dateMiss++;
-      const v = orig.call(this, date, tz);
-      cache.set(key, { v, h: this.hours });
-      return v;
-    };
-    memo.__cgTurbo = true;
-    patchCardOptions(root, Card, (o) => { if (o.methods) o.methods.dateCalc = memo; });
-    walkTree(root.$.subTree, (inst) => {
-      if (inst.type === Card) {
-        try { inst.ctx.dateCalc = memo.bind(inst.proxy); } catch (_) { /* ignore */ }
-        return 'skip';
-      }
+    const aviso = document.createElement('div');
+    aviso.textContent = texto;
+    Object.assign(aviso.style, {
+      position: 'fixed', left: '16px', bottom: '16px', zIndex: 2147483000, maxWidth: '380px',
+      padding: '8px 12px', background: '#b91c1c', color: '#fff', font: '13px sans-serif',
+      borderRadius: '6px', boxShadow: '0 4px 12px rgba(0,0,0,.25)',
     });
-    log('cache de datas instalado');
+    document.body.appendChild(aviso);
+    setTimeout(() => aviso.remove(), 15000);
   }
 
-  // A raiz passa "index" (posição na lista) para cada Card, mas o Card não usa
-  // essa prop. Toda vez que um chat sobe para o topo, os de baixo mudam de
-  // posição e o Vue redesenharia cada um à toa. Fixar index=0 nos vnodes recém
-  // criados faz o Vue ver "nada mudou" nesses cards.
-  function patchIndexChurn(root) {
-    if (!CFG.skipIndexChurn) return;
-    const Card = getCardDef(root);
-    const inst = root.$;
-    const orig = inst && inst.render;
-    if (!Card || typeof orig !== 'function' || orig.__cgTurbo) { log('render da lista não encontrado; posição dos cards continua sendo redesenhada'); return; }
-    const src = Card.props ? Object.keys(Card.props) : [];
-    if (src.indexOf('index') < 0) return;
-    // prova de que o template do Card não lê "index"
-    const cardRender = Card.render ? Function.prototype.toString.call(Card.render) : '';
-    if (!cardRender || /\.index\b/.test(cardRender)) { log('o Card passou a usar "index"; otimização de posição desligada'); return; }
-    let fixed = 0;
-    const fix = (vnode, depth) => {
-      const ch = vnode && vnode.children;
-      if (!Array.isArray(ch) || depth > 60) return;
-      for (let i = 0; i < ch.length; i++) {
-        const c = ch[i];
-        if (!c || typeof c !== 'object') continue;
-        if (c.type === Card) {
-          if (c.props && typeof c.props.index === 'number' && c.props.index !== 0) { c.props.index = 0; fixed++; }
-          continue;
-        }
-        fix(c, depth + 1);
-      }
-    };
-    const wrapped = function () {
-      const vn = orig.apply(this, arguments);
-      try { fixed = 0; fix(vn, 0); stats.indexFixed += fixed; } catch (_) { /* ignore */ }
-      return vn;
-    };
-    wrapped.__cgTurbo = true;
-    inst.render = wrapped;
-    log('cards que só mudam de posição não são mais redesenhados');
+  const NAO_CARREGOU = `${NOME} não carregou (servidor fora do ar ou código com erro): este script está desligado. Avise o TI.`;
+  const DEU_ERRO = `${NOME}: o código deu erro ao rodar. Avise o TI.`;
+
+  // ── 1. na hora, antes da página: a cópia guardada ──────────────────────────────────────────────
+  // Na primeira vez neste navegador ela vem do carregador antigo (se lá houver código de verdade,
+  // e não a ponte) ou, na ponte, da semente.
+  let guardado = lerLocal(GUARDADO);
+  if (!guardado) {
+    let antigo = null;
+    try { antigo = (JSON.parse(lerLocal(ANTIGO)) || {}).codigo; } catch (e) { /* nada guardado lá */ }
+    guardado = (typeof antigo === 'string' && antigo && !antigo.includes(MARCA)) ? antigo : SEMENTE;
+    if (guardado && assinatura(guardado) !== lerLocal(RUIM)) gravarLocal(GUARDADO, guardado);
   }
 
-  function patchUpdateCard(root) {
-    const bound = root.updateCard;
-    if (typeof bound !== 'function') { log('updateCard não encontrado; nada a fazer'); return; }
-    if (bound.__cgTurbo) return;
+  let rodou = null;        // o código que rodou nesta abertura
+  let quebrou = false;     // rodou e deu erro no meio: nada mais roda por cima nesta abertura
 
-    const methods = (root.$options && root.$options.methods) || {};
-    const rawSrc = methods.updateCard ? Function.prototype.toString.call(methods.updateCard) : '';
-    const removers = [...rawSrc.matchAll(/this\.(removeBecauseOf\w+)/g)].map((m) => m[1]);
-    const canReplicate = CFG.fixUpdateCard && removers.length > 0 && rawSrc.includes('webSocketInput') &&
-      typeof root.orderRefresh === 'function' && typeof root.orderByDate === 'function' && Array.isArray(root.cards);
-    stats.mode = canReplicate ? 'batch+targeted' : 'batch-only';
-    if (!canReplicate) log('updateCard tem formato desconhecido nesta versão do site; aplicando só o agrupamento de eventos');
-
-    const Card = getCardDef(root);
-    const wsWatch = Card && Card.watch && Card.watch.webSocket;
-    const wsHandler = typeof wsWatch === 'function' ? wsWatch : (wsWatch && wsWatch.handler);
-    const store = root.$store;
-    const storeState = () => (store && store.state) || {};
-
-    // ---- registro id -> instância do Card, mantido pelo próprio ciclo de vida do Card
-    const instCache = new Map();
-    if (Card) {
-      patchCardOptions(root, Card, (o) => {
-        addHook(o, 'mounted', function () {
-          const c = this.$props && this.$props.card;
-          if (c && c.id != null) instCache.set(c.id, this.$);
-        }, true);
-        addHook(o, 'unmounted', function () {
-          const c = this.$props && this.$props.card;
-          if (c && instCache.get(c.id) === this.$) instCache.delete(c.id);
-        }, false);
-      });
-    }
-    function rebuildInstCache() {
-      instCache.clear();
-      stats.instRebuilds++;
-      walkTree(root.$.subTree, (inst) => {
-        if (inst.type === Card) {
-          const c = inst.props && inst.props.card;
-          if (c && c.id != null) instCache.set(c.id, inst);
-          return 'skip';
-        }
-      });
-    }
-    function findInst(id) {
-      const inst = instCache.get(id);
-      if (inst && !inst.isUnmounted && inst.props && inst.props.card && inst.props.card.id === id) return inst;
-      if (inst) instCache.delete(id);
-      return null;
-    }
-    rebuildInstCache(); // cards que já existiam antes do patch
-
-    // ---- modo encaminhar: o Card só sincroniza a caixinha (selectCheckbox) com o
-    //      store no hook updated(). O site original redesenhava todos os cards a
-    //      cada evento, e isso mantinha as caixinhas certas por tabela. Aqui,
-    //      "Selecionar todos" e "limpar" forçam essa sincronização explicitamente.
-    if (store && typeof store.subscribe === 'function') {
-      store.subscribe((m) => {
-        if (!m || (m.type !== 'selectAll' && m.type !== 'clear' && m.type !== 'setCanForward')) return;
-        stats.forwardSyncs++;
-        walkTree(root.$.subTree, (inst) => {
-          if (inst.type === Card) { try { inst.proxy.$forceUpdate(); } catch (_) { /* ignore */ } return 'skip'; }
-        });
-      });
-    } else {
-      log('store do Vuex não encontrado; sincronização do modo encaminhar indisponível');
-    }
-
-    function shouldRemove(e) {
-      for (let i = 0; i < removers.length; i++) {
-        const fn = root[removers[i]];
-        if (typeof fn === 'function' && fn(e)) return true;
-      }
-      return false;
-    }
-
-    // ---- teto da lista
-    //  - só com ordenação decrescente por data (o fim da lista são os chats mais antigos);
-    //  - nunca no modo encaminhar, nunca onde você está rolando;
-    //  - protege o chat aberto e os marcados;
-    //  - depois do corte, a próxima rolagem busca a página do servidor que começa no corte.
-    let pageBumpDelta = 0; // quantas páginas o teto avançou além da rolagem real do usuário
-    function capList() {
-      const cards = root.cards;
-      const rawArr = (cards && cards.__v_raw) || cards;
-      if (!rawArr) return;
-      if (rawArr.length > stats.maxSeenCards) stats.maxSeenCards = rawArr.length;
-      if (!(CFG.maxCards > 0)) return;
-      const page = Math.max(0, root.page | 0);
-      const limit = Math.max(CFG.maxCards, (page + 1) * CFG.pageSize);
-      if (rawArr.length <= limit + CFG.pageSize) return; // folga: não apara a cada lote
-      const ds = String((root.fields && root.fields.dateSearch) || '');
-      if (ds && (ds[0] !== '-' || ds.indexOf('new_messages') >= 0)) { stats.trimSkipped++; return; }
-      const st = storeState();
-      if (st.canForward) { stats.trimSkipped++; return; }
-      const wrap = document.querySelector('#cg-chatlist .list__cards-wrapper');
-      if (wrap && wrap.scrollTop + wrap.clientHeight > (limit - 20) * 68) { stats.trimSkipped++; return; }
-      const protect = new Set();
-      if (root.idSelected) protect.add(String(root.idSelected));
-      if (st.chat_ids && st.chat_ids.length) for (let i = 0; i < st.chat_ids.length; i++) protect.add(String(st.chat_ids[i]));
-      const keepTail = [];
-      for (let i = limit; i < rawArr.length; i++) if (protect.has(String(rawArr[i].id))) keepTail.push(rawArr[i]);
-      const removedCount = rawArr.length - limit - keepTail.length;
-      cards.splice(limit, rawArr.length - limit, ...keepTail); // in-place: não dispara o watcher "cards" do site
-      stats.trimmed += removedCount;
-      const coveredPage = Math.ceil(limit / CFG.pageSize) - 1;
-      if (page < coveredPage) {
-        pageBumpDelta += coveredPage - page;
-        root.page = coveredPage;
-        stats.pageBumps++;
-      }
-      if (root.hiddenObserver === false) root.hiddenObserver = true; // reativa a paginação por rolagem
-    }
-
-    // Quando um filtro recarrega a lista do zero, desconta da página o avanço feito
-    // pelo teto, deixando o número que o site teria só com a rolagem do usuário.
-    safe('patchFetchCardData', () => {
-      const origFetch = root.fetchCardData;
-      if (typeof origFetch !== 'function' || origFetch.__cgTurbo) return;
-      const f = function () {
-        if (pageBumpDelta) {
-          root.page = Math.max(0, (root.page | 0) - pageBumpDelta);
-          pageBumpDelta = 0;
-        }
-        return origFetch.apply(this, arguments);
-      };
-      f.__cgTurbo = true;
-      try { root.$.ctx.fetchCardData = f; } catch (_) { /* ignore */ }
-      try { root.fetchCardData = f; } catch (_) { /* ignore */ }
-    });
-
-    // Aplica um lote inteiro de eventos de uma vez:
-    //  - sem o "this.webSocketInput = e" do original, que trocava uma prop de TODOS
-    //    os cards e disparava centenas de watchers deep + re-renders por evento;
-    //  - reordena a lista uma vez por lote;
-    //  - atualiza o status online só dos cards afetados.
-    function applyBatch(items) {
-      if (!canReplicate) {
-        for (let i = 0; i < items.length; i++) {
-          try { bound(items[i]); } catch (_) { stats.badEvents++; }
-        }
-        capList();
-        return;
-      }
-      const cards = root.cards;
-      const rawArr = cards.__v_raw || cards;
-      const index = new Map();
-      for (let i = 0; i < rawArr.length; i++) index.set(rawArr[i].id, i);
-      const removed = new Set();
-      const touched = [];
-      for (let i = 0; i < items.length; i++) {
-        const e = items[i];
-        try {
-          if (shouldRemove(e)) { if (index.has(e.id)) removed.add(e.id); continue; }
-          const n = index.get(e.id);
-          if (n !== undefined) { cards[n] = e; touched.push(e); }
-          else { index.set(e.id, rawArr.length); cards.push(e); }
-        } catch (_) { stats.badEvents++; } // evento malformado: descarta só ele, como o site faria
-      }
-      if (removed.size) root.cards = root.cards.filter((c) => !removed.has(c.id));
-      root.orderRefresh();
-      safe('capList', capList);
-      if (wsHandler && touched.length) {
-        let missing = false;
-        for (let i = 0; i < touched.length; i++) if (!findInst(touched[i].id)) { missing = true; break; }
-        if (missing) rebuildInstCache();
-        for (let i = 0; i < touched.length; i++) {
-          const inst = findInst(touched[i].id);
-          if (inst) { try { wsHandler.call(inst.proxy, touched[i]); } catch (_) { /* ignore */ } }
-        }
-      }
-    }
-
-    // ---- fila + agendador adaptativo (em uso / inativo / aba oculta)
-    const queue = new Map();
-    let timer = 0, timerDelay = 0, timerAt = 0;
-    let lastInput = Date.now();
-
-    function mode() {
-      if (CFG.hiddenBatchMs > 0 && document.hidden) return 'hidden';
-      if (CFG.idleBatchMs > 0 && Date.now() - lastInput > CFG.idleAfterMs) return 'idle';
-      return 'active';
-    }
-    function delayFor(m) {
-      return m === 'hidden' ? CFG.hiddenBatchMs : m === 'idle' ? CFG.idleBatchMs : CFG.batchMs;
-    }
-    function flush() {
-      timer = 0;
-      if (!queue.size) return;
-      const m = mode();
-      const items = Array.from(queue.values());
-      queue.clear();
-      stats.flushes++;
-      stats.flushByMode[m] = (stats.flushByMode[m] || 0) + 1;
-      const t0 = performance.now();
-      try { applyBatch(items); stats.applied += items.length; }
-      catch (err) {
-        // erro estrutural (ordenação/lista): cai para o caminho original, item a item
-        if (stats.errors.length < 50) stats.errors.push('lote: ' + (err && err.message));
-        console.warn(TAG, 'falha ao aplicar lote; usando updateCard original', err);
-        for (let i = 0; i < items.length; i++) { try { bound(items[i]); } catch (_) { /* ignore */ } }
-      }
-      stats.flushMs += performance.now() - t0;
-    }
-    function schedule() {
-      const m = mode();
-      stats.sched = m;
-      const d = delayFor(m);
-      if (timer) {
-        if (d >= timerDelay) return;
-        clearTimeout(timer);
-        timer = setTimeout(flush, Math.max(0, timerAt + d - Date.now()));
-        timerDelay = d;
-        return;
-      }
-      timerAt = Date.now(); timerDelay = d;
-      timer = setTimeout(flush, d);
-    }
-    function flushNow() {
-      if (timer) { clearTimeout(timer); timer = 0; }
-      flush();
-    }
-
-    const wrapper = function (e) {
-      stats.events++;
-      if (!e || e.id == null) return bound(e);
-      if (!queue.has(e.id) && queue.size >= CFG.maxQueue) { queue.delete(queue.keys().next().value); stats.dropped++; }
-      queue.set(e.id, e);
-      schedule();
-    };
-    wrapper.__cgTurbo = true;
-
-    // Ao voltar para a aba: se o Pusher ficou "disconnected" e o próprio site não
-    // o recuperou em 10 s, reconecta. Nunca mexe em "unavailable"/"failed", que o
-    // pusher-js e o site tratam sozinhos (inclusive a espera de 30 s do erro 4004).
-    let pusherCheck = 0;
-    function checkPusher() {
-      clearTimeout(pusherCheck);
-      pusherCheck = setTimeout(() => {
-        try {
-          const p = window.pusher || (window.Pusher && window.Pusher.instances && window.Pusher.instances[0]);
-          if (!p || !p.connection || p.connection.state !== 'disconnected') return;
-          stats.reconnects++;
-          log('Pusher continuava desconectado 10 s depois de voltar para a aba; reconectando');
-          p.connect();
-        } catch (_) { /* ignore */ }
-      }, 10000);
-    }
-
-    let hiddenSince = document.hidden ? Date.now() : 0;
-    document.addEventListener('visibilitychange', () => {
-      safe('visibilitychange', () => {
-        if (document.hidden) { hiddenSince = Date.now(); stats.sched = 'hidden'; return; }
-        const away = hiddenSince ? Date.now() - hiddenSince : 0;
-        hiddenSince = 0; lastInput = Date.now(); stats.sched = 'active';
-        if (queue.size) { log('aba visível após ' + Math.round(away / 1000) + ' s; aplicando ' + queue.size + ' atualizações'); flushNow(); }
-        checkPusher();
-      });
-    });
-
-    if (CFG.idleBatchMs > 0) {
-      const onInput = () => {
-        const wasIdle = Date.now() - lastInput > CFG.idleAfterMs;
-        lastInput = Date.now();
-        if (wasIdle && timer) schedule();
-      };
-      ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart'].forEach((ev) =>
-        window.addEventListener(ev, onInput, { passive: true, capture: true }));
-    }
-
-    try { root.$.ctx.updateCard = wrapper; } catch (_) { /* ignore */ }
-    try { root.updateCard = wrapper; } catch (_) { /* ignore */ }
-    if (root.updateCard !== wrapper) { log('não consegui substituir updateCard'); stats.mode = 'failed'; return; }
-
-    api.flushNow = flushNow;
-    api.queueSize = () => queue.size;
-    log('lista otimizada (' + stats.mode + '; lote ' + CFG.batchMs + ' ms em uso, ' + CFG.idleBatchMs + ' ms inativo, ' +
-      CFG.hiddenBatchMs + ' ms oculta; teto ' + (CFG.maxCards || 'desligado') + ' cards)');
-  }
-
-  let rootPatched = false;
-  function onRoot(root) {
-    if (rootPatched || !root || !root.$ || !root.$options) return;
-    rootPatched = true;
-    safe('patchDateCalc', () => patchDateCalc(root));
-    safe('patchIndexChurn', () => patchIndexChurn(root));
-    safe('patchUpdateCard', () => patchUpdateCard(root));
-  }
-
-  // Captura o momento exato em que o app faz "window.testeVueJS = this" (mounted)
-  safe('hookRoot', () => {
-    const existing = window.testeVueJS;
-    if (existing) { onRoot(existing); return; }
-    let value;
+  if (guardado && assinatura(guardado) !== lerLocal(RUIM)) {
     try {
-      Object.defineProperty(window, 'testeVueJS', {
-        configurable: true,
-        enumerable: true,
-        get() { return value; },
-        set(v) { value = v; safe('onRoot', () => onRoot(v)); },
-      });
-    } catch (_) {
-      const t0 = Date.now();
-      (function poll() {
-        if (window.testeVueJS) return onRoot(window.testeVueJS);
-        if (Date.now() - t0 < 120000) setTimeout(poll, 250);
-      })();
-    }
-  });
-
-  if (CFG.log) {
-    setInterval(() => {
-      if (stats.events) {
-        log('eventos=' + stats.events + ' lotes=' + stats.flushes + ' média=' + (stats.flushes ? (stats.flushMs / stats.flushes).toFixed(1) : 0) +
-          'ms aparados=' + stats.trimmed + ' modo=' + stats.sched + ' bloqueados=' + stats.blocked.length);
+      rodar(guardado, 'guardado neste navegador');
+      rodou = guardado;
+    } catch (e) {
+      console.error(`[gl] ${NOME}: o código guardado falhou`, e);
+      gravarLocal(RUIM, assinatura(guardado));
+      apagarLocal(GUARDADO);
+      // Erro de sintaxe não chega a rodar nada: dá para rodar a versão baixada logo abaixo.
+      // Erro no meio da execução pode ter ligado metade do script: outra por cima duplicaria.
+      if (!(e instanceof SyntaxError)) {
+        quebrou = true;
+        avisar(DEU_ERRO);
       }
-    }, 300000);
+    }
   }
 
-  log('v' + VERSION + ' ativo em ' + location.pathname + (stats.prodMode === 'on' ? ' (Vue em modo produção)' : ''));
+  // ── 2. em segundo plano: a versão do servidor, para a próxima abertura ─────────────────────────
+  (async () => {
+    const novo = await baixar();
+    if (!novo || assinatura(novo) === lerLocal(RUIM) || !sintaxeConfere(novo)) {
+      if (novo) console.warn(`[gl] ${NOME}: a versão do servidor tem erro; fica a que está`);
+      if (!rodou && !quebrou) avisar(NAO_CARREGOU);
+      return;
+    }
+    if (novo === rodou) return;                       // nada mudou
+    if (rodou || quebrou) {                           // vale na próxima abertura
+      if (gravarLocal(GUARDADO, novo)) console.log(`[gl] ${NOME}: versão nova guardada; vale na próxima abertura`);
+      return;
+    }
+    // Nada rodou nesta abertura (PC novo, ou a cópia guardada era a que falhou): roda agora, tarde,
+    // e a próxima abertura já entra cedo.
+    try {
+      rodar(novo, 'do servidor');
+      gravarLocal(GUARDADO, novo);
+      apagarLocal(RUIM);
+    } catch (e) {
+      console.error(`[gl] ${NOME}: o código do servidor falhou`, e);
+      gravarLocal(RUIM, assinatura(novo));
+      avisar(DEU_ERRO);
+    }
+  })();
 })();

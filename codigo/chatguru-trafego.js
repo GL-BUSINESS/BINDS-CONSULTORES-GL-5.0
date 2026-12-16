@@ -1,86 +1,98 @@
-// chatguru-trafego — o código de verdade do userscript chatguru-trafego.user.js, que agora é só o carregador.
-// Editou aqui e subiu na main: vale no próximo F5 de todo mundo, sem mexer no @version.
-// Roda no escopo da página do ChatGuru.
-//
-// Lê o campo personalizado "trafego" do chat aberto e mostra um selo à esquerda do botão de status:
-//   • timestamp com menos de 7 dias → TRAFEGO, verde (quem grava é a edge function `trafego`);
-//   • "Leilão" → Leilão, azul, sem prazo (quem grava é o disparo frio do leilão, leilao-disparo).
-// O campo é um só: vale o que foi gravado por último.
-
-(() => {
+// gl:carregador trafego
+// CARREGADOR — busca o código deste script no servidor da GL a cada abertura da página, e roda.
+// O MESMO texto vale em dois lugares: dentro do script instalado no Tampermonkey e, como PONTE, no
+// endereço antigo do GitHub, onde os scripts instalados antes de 12/2026 ainda buscam o código.
+// Sai do tampermonkey-api (app/scripts/carregador.js, montado por app/codigo.py): não edite a cópia.
+(function () {
   'use strict';
 
-  const CF_ID = '6aba76f93a304d4b7204c70b'; // id do campo personalizado "trafego"
+  const NOME = 'trafego';
+  const URL = 'https://gateway-s2.glcapital-ti.net/tampermonkey/publico/codigo/trafego.js?via=ponte';
+  // A última versão que rodou bem neste navegador: vale se o servidor não responder
+  const GUARDADO = `gl_tm_${NOME}`;
+  // Onde o carregador antigo guardava a dele, na forma {codigo}
+  const ANTIGO = 'gl_codigo_' + 'chatguru-trafego';
+  // Todo carregador (e toda ponte) tem esta marca; código de script não tem
+  const MARCA = 'gl:carregador';
 
-  // Lê do painel de campos personalizados do chat aberto
-  function lerDoDom() {
-    const inp = document.querySelector(`#chat_custom_fields input[data-cf-id="${CF_ID}"]`);
-    if (!inp || !inp.value.trim()) return null;
-    return { chatId: inp.dataset.chatId, raw: inp.value.trim(), date: new Date(inp.value.trim()) };
+  function lerLocal(chave) {
+    try { return localStorage.getItem(chave); } catch (e) { return null; }
+  }
+  function gravarLocal(chave, valor) {
+    try { localStorage.setItem(chave, valor); } catch (e) { /* sem storage: só não guarda */ }
   }
 
-  // Lê de qualquer chat pelo endpoint (sem precisar abrir o chat)
-  async function lerDoServidor(chatId) {
-    const r = await fetch(`/chat/custom_fields/${chatId}/view`, {
-      method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest' },
+  // A reserva é lida JÁ, antes de qualquer espera. Na primeira vez neste navegador ela herda a
+  // cópia do carregador antigo — e tem de ser agora: quando este texto roda como ponte, o antigo
+  // grava a ponte por cima da cópia dele assim que esta função devolve.
+  let reserva = lerLocal(GUARDADO);
+  if (!reserva) {
+    let antigo = null;
+    try { antigo = (JSON.parse(lerLocal(ANTIGO)) || {}).codigo; } catch (e) { /* nada guardado lá */ }
+    if (typeof antigo === 'string' && antigo && !antigo.includes(MARCA)) {
+      reserva = antigo;
+      gravarLocal(GUARDADO, antigo);
+    }
+  }
+
+  async function baixar() {
+    const ctl = new AbortController();
+    const prazo = setTimeout(() => ctl.abort(), 5000);
+    try {
+      const r = await fetch(URL, { cache: 'no-store', credentials: 'omit', signal: ctl.signal });
+      if (r.ok) return await r.text();
+      console.warn(`[gl] ${NOME}: o servidor respondeu HTTP ${r.status}`);
+    } catch (e) {
+      console.warn(`[gl] ${NOME}: não baixei o código do servidor`, e);
+    } finally {
+      clearTimeout(prazo);
+    }
+    return null;
+  }
+
+  // eval indireto: roda no escopo global da página, como o script instalado rodava
+  function rodar(codigo, origem) {
+    (0, eval)(`${codigo}\n//# sourceURL=gl-${NOME}.js`);
+    console.log(`[gl] ${NOME}: rodando o código ${origem}`);
+  }
+
+  function avisar(texto) {
+    const aviso = document.createElement('div');
+    aviso.textContent = texto;
+    Object.assign(aviso.style, {
+      position: 'fixed', left: '16px', bottom: '16px', zIndex: 2147483000, maxWidth: '380px',
+      padding: '8px 12px', background: '#b91c1c', color: '#fff', font: '13px sans-serif',
+      borderRadius: '6px', boxShadow: '0 4px 12px rgba(0,0,0,.25)',
     });
-    const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
-    const raw = doc.querySelector(`input[data-cf-id="${CF_ID}"]`)?.getAttribute('value')?.trim();
-    return raw ? { chatId, raw, date: new Date(raw) } : null;
+    (document.body || document.documentElement).appendChild(aviso);
+    setTimeout(() => aviso.remove(), 15000);
   }
 
-  function decorrido(d) {
-    const s = Math.max(0, Math.floor((Date.now() - d) / 1000));
-    const dd = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
-    return dd ? `${dd}d ${h}h` : h ? `${h}h ${m}min` : `${m}min`;
-  }
-
-  const JANELA_MS = 7 * 24 * 3600 * 1000; // só mostra se o timestamp tiver menos de 7 dias
-
-  // "Leilão", "leilao", "LEILÃO"...: sem acento e sem caixa
-  const ehLeilao = raw => raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === 'leilao';
-
-  const css = document.createElement('style');
-  css.textContent = '@keyframes cgTrafegoPisca{0%,100%{opacity:1}50%{opacity:.35}}' +
-    '#cg-trafego{align-items:center;padding:3px 8px;border-radius:4px;background:#28a745;color:#fff;' +
-    'font-size:12px;font-weight:bold;line-height:1.3;white-space:nowrap;cursor:default;' +
-    'animation:cgTrafegoPisca 1s ease-in-out infinite}' +
-    '#cg-trafego.cg-leilao{background:#007bff}' +
-    '#cg-trafego:hover{animation-play-state:paused}';
-  document.head.appendChild(css);
-
-  // Retângulo à esquerda do botão de status (ABERTO / EM ATENDIMENTO / ...)
-  const badge = document.createElement('span');
-  badge.id = 'cg-trafego';
-  badge.className = 'ml-2';
-  badge.textContent = 'TRAFEGO';
-  badge.style.display = 'none';
-
-  function atualizar() {
-    // o cabeçalho é recriado ao trocar de chat: recoloca o badge antes do status
-    const grupo = document.getElementById('current_status')?.closest('.btn-group');
-    if (!grupo) return;
-    if (badge.nextElementSibling !== grupo) grupo.before(badge);
-
-    const t = lerDoDom();
-    const doChat = t && t.chatId === location.hash.slice(1);
-    const leilao = doChat && ehLeilao(t.raw);
-    const idade = doChat && !leilao ? Date.now() - t.date : NaN;
-    const visivel = leilao || (!isNaN(idade) && idade <= JANELA_MS && idade >= -60000);
-    // só mexe no DOM quando algo muda
-    const display = visivel ? 'inline-flex' : 'none';
-    if (badge.style.display !== display) badge.style.display = display;
-    if (!visivel) return;
-    const texto = leilao ? 'Leilão' : 'TRAFEGO';
-    if (badge.textContent !== texto) badge.textContent = texto;
-    badge.classList.toggle('cg-leilao', leilao);
-    const title = leilao ? 'Disparo frio do leilão'
-      : `${t.date.toLocaleString('pt-BR')} · há ${decorrido(t.date)}`;
-    if (badge.title !== title) badge.title = title;
-  }
-
-  setInterval(atualizar, 1000);
-
-  // Acesso pelo console: __trafego.atual() / await __trafego.buscar('<chatId>')
-  window.__trafego = { atual: lerDoDom, buscar: lerDoServidor };
+  (async () => {
+    const novo = await baixar();
+    if (novo) {
+      try {
+        rodar(novo, 'do servidor');
+        gravarLocal(GUARDADO, novo);
+        return;
+      } catch (e) {
+        console.error(`[gl] ${NOME}: o código do servidor falhou`, e);
+        // Erro de sintaxe não chega a rodar nada, então dá para cair na versão guardada. Erro no
+        // meio da execução pode já ter ligado metade do script: rodar a velha em cima duplicaria.
+        if (!(e instanceof SyntaxError)) {
+          avisar(`${NOME}: o código novo deu erro ao rodar. Avise o TI.`);
+          return;
+        }
+      }
+    }
+    if (reserva && reserva !== novo) {
+      try {
+        rodar(reserva, 'guardado neste navegador');
+        return;
+      } catch (e) {
+        console.error(`[gl] ${NOME}: o código guardado também falhou`, e);
+      }
+    }
+    avisar(`${NOME} não carregou (servidor fora do ar ou código com erro): este script está desligado. Avise o TI.`);
+  })();
 })();
